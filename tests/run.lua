@@ -1,0 +1,1309 @@
+-- Fake WoW, then tests. Every test starts from a fresh addon.
+local mt, M = {}, {}
+local function obj() return setmetatable({ _s = {}, _shown = true }, mt) end
+function M:SetScript(n, f) self._s[n] = f end
+function M:HookScript(n, f)
+    local o = self._s[n]
+    self._s[n] = o and function(...) o(...) f(...) end or f
+end
+function M:Show()
+    local was = self._shown
+    self._shown = true
+    if not was and self._s.OnShow then self._s.OnShow(self) end
+end
+function M:Hide()
+    local was = self._shown
+    self._shown = false
+    if was and self._s.OnHide then self._s.OnHide(self) end
+end
+function M:SetShown(v) if v then self:Show() else self:Hide() end end
+function M:IsShown() return self._shown end
+function M:IsVisible() return self._shown and (not self.parent or self.parent:IsVisible()) end
+function M:SetText(v)
+    self._text = v
+    if self._s.OnTextChanged then self._s.OnTextChanged(self) end
+end
+function M:GetFrameLevel() return 1 end
+function M:GetVerticalScroll() return 0 end
+function M:GetHeight() return 100 end
+function M:HasFocus() return false end
+function M:GetText() return self._text or "" end
+function M:CreateTexture() return obj() end
+function M:CreateFontString() return obj() end
+-- any other method does nothing
+mt.__index = function(_, k)
+    if M[k] then return M[k] end
+    if type(k) == "string" and k:match("^%u") then return function() end end
+end
+
+local ns, clock, timers, out, bags, mail, used, conjured, inbox, taken, refuse, asked
+wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+UIParent, GameTooltip = obj(), obj()
+SlashCmdList = {}
+function UnitName() return ME, ME2 end
+function UnitClass() return "Druid", "DRUID" end
+function UnitFactionGroup() return "Alliance" end
+function print(s) out[#out + 1] = s end
+function InCombatLockdown() return COMBAT end
+function CursorHasItem() return CURSOR end
+function GetMouseButtonClicked() return BTN end
+function IsControlKeyDown() return CTRL end
+function IsAltKeyDown() return ALT end
+function IsShiftKeyDown() return SHIFT end
+function hooksecurefunc(n, f)
+    local o = _G[n]
+    _G[n] = function(...) o(...) f(...) end
+end
+function CreateFrame() return obj() end
+C_Timer = { After = function(d, f) timers[#timers + 1] = { clock + d, f } end }
+function HasSendMailItem(i) return mail[i] ~= nil end
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
+function GetTime() return clock end
+-- items 7 and 9 are cloth, 8 is leather, 10 is leather armor
+local CLASS = { [7] = { 7, 5 }, [9] = { 7, 5 }, [8] = { 7, 6 }, [10] = { 4, 2 } }
+C_Item = {
+    GetItemInfoInstant = function(id)
+        local c = CLASS[id]
+        if c then return id, "", "", "", 1, c[1], c[2] end
+    end,
+    GetItemSubClassInfo = function(c, s)
+        return ({ ["7:5"] = "Cloth", ["7:6"] = "Leather", ["4:2"] = "Leather" })[c .. ":" .. s]
+    end,
+    GetItemNameByID = function(id) return ({ [7] = "Linen", [8] = "Hide" })[id] end,
+    RequestLoadItemDataByID = function(id) asked[#asked + 1] = id end,
+    GetItemClassInfo = function(c) return c == 4 and "Armor" or "Trade Goods" end,
+}
+function GetCursorInfo()
+    if HELD then return "item", HELD, "[Held " .. HELD .. "]" end
+end
+function GetCursorPosition() return MX or 0, 0 end
+function IsMouseButtonDown() return DOWN end
+function ClearCursor() error("the cursor must not be changed") end
+function M:IsMouseOver() return self.mouse == true end
+function M:GetEffectiveScale() return 1 end
+function IsInGuild() return true end
+function GetNumGuildMembers() return 1 end
+function GetGuildRosterInfo() return "Guild Mate-Some Realm" end
+AUCTION_SOLD_MAIL_SUBJECT, AUCTION_WON_MAIL_SUBJECT = "Auction successful: %s", "Auction won: %s"
+AUCTION_REMOVED_MAIL_SUBJECT, AUCTION_EXPIRED_MAIL_SUBJECT = "Auction cancelled: %1$s", "Auction expired (%s)"
+C_Mail = { SetOpeningAll = function(v) OPENING = v end, IsCommandPending = function() return PENDING end }
+function GetInboxNumItems() return #inbox, #inbox + (LATER or 0) end
+function GetInboxHeaderInfo(i)
+    local m = inbox[i]
+    return nil, nil, "x", m.subject, m.money or 0, m.cod or 0, 30, m.items and #m.items > 0 and #m.items or nil,
+        nil, nil, nil, nil, m.gm
+end
+function GetInboxInvoiceInfo(i) return inbox[i].invoice end
+function HasInboxItem(i, s) return inbox[i].items ~= nil and inbox[i].items[s] ~= nil end
+function GetInboxItem(i, s) return "n", inbox[i].items[s] end
+-- The server answers after a moment. refuse is an item it keeps, SILENT never answers.
+local function server(i, f)
+    taken = taken + 1
+    local m = inbox[i]
+    if SILENT then return end
+    PENDING = true
+    C_Timer.After(0.2, function()
+        PENDING = false
+        f(m)
+        if (m.money or 0) == 0 and #(m.items or {}) == 0 and not m.letter then
+            for k, v in ipairs(inbox) do
+                if v == m then table.remove(inbox, k) break end
+            end
+        end
+    end)
+end
+function TakeInboxMoney(i) server(i, function(m) m.money = 0 end) end
+function TakeInboxItem(i, s)
+    server(i, function(m)
+        if m.items[s] == refuse then
+            ns.inboxEvents._s.OnEvent(nil, "MAIL_FAILED", refuse)
+            return
+        end
+        table.remove(m.items, s)
+        FREE = FREE - 1
+    end)
+end
+C_Container = {
+    CalculateTotalNumberOfFreeBagSlots = function() return FREE end,
+    GetContainerNumSlots = function(b) return bags[b] and 20 or 0 end,
+    GetContainerItemInfo = function(b, s) return bags[b] and bags[b][s] end,
+    UseContainerItem = function(b, s)
+        local i = bags[b][s]
+        if not SendMailFrame:IsVisible() then used[#used + 1] = i.itemID return end
+        if i.itemID == conjured then return end
+        for k = 1, 12 do
+            if not mail[k] then
+                mail[k] = { b, s }
+                i.isLocked = true
+                return
+            end
+        end
+    end,
+}
+
+local function advance(sec)
+    local stop = clock + sec
+    while true do
+        table.sort(timers, function(a, b) return a[1] < b[1] end)
+        if not timers[1] or timers[1][1] > stop then break end
+        local t = table.remove(timers, 1)
+        clock = t[1]
+        t[2]()
+    end
+    clock = stop
+end
+local function fire(e, ...) ns.events._s.OnEvent(ns.events, e, ...) end
+local function loc(b, s)
+    return { IsBagAndSlot = function() return true end, GetBagAndSlot = function() return b, s end }
+end
+local function click(b, s)
+    BTN, ALT = "RightButton", true
+    HandleModifiedItemClick("[link]", loc(b, s))
+    ALT = false
+end
+local function kindClick(b, s)
+    BTN, CTRL = "RightButton", true
+    HandleModifiedItemClick("[link]", loc(b, s))
+    CTRL = false
+end
+local function neverClick(b, s)
+    BTN, CTRL, ALT = "RightButton", true, true
+    HandleModifiedItemClick("[link]", loc(b, s))
+    CTRL, ALT = false, false
+end
+-- Press Send: the game sends, then empties the field and the bags. With lag the bags empty later.
+local function send(lag)
+    SendMail(SendMailNameEditBox:GetText(), "s", "b")
+    local sent = mail
+    mail = {}
+    for _, p in pairs(sent) do bags[p[1]][p[2]].isLocked = not lag end
+    fire("MAIL_SEND_SUCCESS")
+    SendMailNameEditBox:SetText("")
+    local function empty() for _, p in pairs(sent) do bags[p[1]][p[2]] = nil end end
+    if lag then C_Timer.After(lag, empty) else empty() end
+end
+local function fresh(db)
+    ME, ME2, COMBAT, CURSOR = "Brave", "Miller", false, false
+    BTN, CTRL, ALT, SHIFT, conjured = nil, false, false, false, nil
+    clock, timers, out, bags, mail, used = 0, {}, {}, { [0] = {}, [1] = {} }, {}, {}
+    asked, HELD = {}, nil
+    inbox, taken, refuse, PENDING, SILENT, FREE, LATER, OPENING = {}, 0, nil, false, false, 50, 0, false
+    InboxFrame, OpenAllMail = obj(), obj()
+    InboxFrame._shown, OpenAllMail.on = false, true
+    OpenAllMail.IsEnabled = function(self) return self.on end
+    MailFrame, SendMailFrame, SendMailNameEditBox = obj(), obj(), obj()
+    SendMailMailButton = obj()
+    SendMailFrame.parent, SendMailFrame._shown = MailFrame, false
+    SendMail = function() end
+    HandleModifiedItemClick = function() end
+    PostmannDB = db
+    ns = {}
+    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Attach", "Panel", "Inbox", "GroupsUI" }) do
+        assert(loadfile(DIR .. "/" .. f .. ".lua"))("Postmann", ns)
+    end
+    fire("ADDON_LOADED", "Postmann")
+    fire("PLAYER_LOGIN")
+end
+local function open() SendMailFrame:Show() advance(0.01) end
+local function stacks(n, id, from)
+    for i = 0, n - 1 do
+        local k = (from or 0) + i
+        bags[math.floor(k / 20)][k % 20 + 1] = { itemID = id, stackCount = 20 }
+    end
+end
+local function count() local n = 0 for _ in pairs(mail) do n = n + 1 end return n end
+local function said(p)
+    for _, s in ipairs(out) do if s:find(p, 1, true) then return true end end
+    return false
+end
+local function to() return SendMailNameEditBox:GetText() end
+local function write(s) SendMailNameEditBox:SetText(s) end
+
+local passed, failed = 0, 0
+local function eq(a, b, what)
+    if a ~= b then error((what or "") .. " expected " .. tostring(b) .. " got " .. tostring(a), 2) end
+end
+local function test(name, f)
+    fresh()
+    local ok, e = pcall(f)
+    if ok then passed = passed + 1 return end
+    failed = failed + 1
+    io.write("FAIL " .. name .. ": " .. tostring(e) .. "\n")
+    for _, s in ipairs(out) do io.write("   " .. s .. "\n") end
+end
+
+test("two-part name", function()
+    eq(ns.me, "Brave Miller")
+    eq(ns.Clean("  Perry   Porter "), "Perry Porter")
+    eq(ns.Clean("  "), nil)
+end)
+test("accents survive", function()
+    eq(ns.Key("Ærlig ÅS"), "Ærlig Ås")
+    eq(ns.Same("brave miller", "Brave Miller"), true)
+    eq(ns.Same("", ""), false)
+end)
+test("name stays after send", function()
+    open() write("Perry Porter") send()
+    eq(to(), "")
+    advance(1)
+    eq(to(), "Perry Porter")
+end)
+test("keep off", function()
+    ns.db.keep = false
+    open() write("Perry Porter") send() advance(1)
+    eq(to(), "")
+end)
+test("name back on reopen", function()
+    open() write("Perry Porter") send() advance(1)
+    SendMailFrame:Hide() write("") open()
+    eq(to(), "Perry Porter")
+end)
+test("each character has its own", function()
+    open() write("Perry Porter") send() advance(1)
+    fresh(PostmannDB)
+    ME, ME2 = "Maple", "Hess"
+    fire("PLAYER_LOGIN")
+    open()
+    eq(to(), "")
+end)
+test("reply is left alone", function()
+    ns.db.last[ns.me] = "Perry Porter"
+    SendMailFrame:Show() write("Some One") advance(1)
+    eq(to(), "Some One")
+    SendMailFrame.sendMode = "reply"
+    send() advance(1)
+    eq(ns.db.last[ns.me], "Perry Porter")
+    eq(ns.db.recent[1], "Some One")
+end)
+test("failed mail is not remembered", function()
+    open() write("Typo Name")
+    SendMail(to(), "s", "b")
+    fire("MAIL_FAILED")
+    fire("MAIL_SEND_SUCCESS")
+    eq(#ns.db.recent, 0)
+end)
+test("secret name", function()
+    issecretvalue = function(v) return v == "hidden" end
+    open() write("hidden") send()
+    issecretvalue = nil
+    eq(#ns.db.recent, 0)
+end)
+
+test("adds all of the clicked item only", function()
+    stacks(5, 7) stacks(3, 8, 5) open() click(0, 3) advance(3)
+    eq(count(), 5)
+    eq(mail[1][2], 3, "clicked first")
+    eq(said("added 5 stacks."), true)
+    eq(#ns.wants, 0)
+end)
+test("one stack wording", function()
+    stacks(1, 7) open() click(0, 1) advance(3)
+    eq(said("added 1 stack."), true)
+end)
+test("30 stacks over three mails, also with keep off", function()
+    ns.db.keep = false
+    stacks(30, 7) open() write("Perry Porter") click(0, 1) advance(5)
+    eq(count(), 12)
+    eq(said("18 left"), true)
+    send() advance(5)
+    eq(count(), 12)
+    eq(to(), "Perry Porter")
+    send() advance(5)
+    eq(count(), 6)
+    eq(#ns.wants, 0)
+    send() advance(5)
+    eq(count(), 0)
+    eq(to(), "")
+end)
+test("bags empty late after a send", function()
+    stacks(15, 7) open() write("A B") click(0, 1) advance(5)
+    send(0.3) advance(5)
+    eq(count(), 3)
+    eq(mail[1][2], 13)
+end)
+test("bags empty late, nothing left", function()
+    stacks(12, 7) open() write("A B") click(0, 1) advance(5)
+    local lines = #out
+    send(0.3) advance(5)
+    eq(count(), 0)
+    eq(#out, lines, "quiet")
+end)
+test("exactly 12", function()
+    stacks(12, 7) open() write("A B") click(0, 1) advance(5)
+    eq(count(), 12)
+    eq(said("added 12 stacks."), true)
+    send() advance(5)
+    eq(count(), 0)
+end)
+test("sent to someone else stops the rest", function()
+    stacks(30, 7) open() write("A B") click(0, 1) advance(5) send() advance(5)
+    write("C D") send() advance(5)
+    eq(count(), 0)
+    eq(said("someone else"), true)
+end)
+test("bound and locked are skipped", function()
+    stacks(3, 7)
+    bags[0][2].isBound = true
+    bags[0][3].isLocked = true
+    open() click(0, 1) advance(3)
+    eq(count(), 1)
+end)
+test("only bound", function()
+    stacks(1, 7)
+    bags[0][1].isBound = true
+    open() click(0, 1) advance(3)
+    eq(count(), 0)
+    eq(said("nothing more to add"), true)
+end)
+test("unmailable items end", function()
+    stacks(3, 7)
+    conjured = 7
+    open() click(0, 1) advance(9)
+    eq(count(), 0)
+    eq(said("3 stacks could not be mailed"), true)
+    eq(#timers, 0)
+end)
+test("two items in a row", function()
+    stacks(3, 7) stacks(4, 8, 3) open() click(0, 1) click(0, 4) advance(5)
+    eq(count(), 7)
+end)
+test("never uses an item when the tab closes", function()
+    stacks(8, 7) open() click(0, 1) advance(0.25) SendMailFrame:Hide() advance(5)
+    eq(#used, 0)
+    eq(#ns.wants, 0)
+end)
+test("never uses an item when the mailbox closes on the Send tab", function()
+    stacks(8, 7) open() click(0, 1) advance(0.25)
+    MailFrame._shown = false
+    advance(5)
+    eq(#used, 0)
+    click(0, 8) advance(5)
+    eq(#used, 0)
+end)
+test("combat stops", function()
+    stacks(8, 7) open() click(0, 1) advance(0.25)
+    COMBAT = true
+    advance(5)
+    eq(count() < 8, true)
+    eq(said("in combat"), true)
+end)
+test("held item stops", function()
+    stacks(8, 7)
+    CURSOR = true
+    open() click(0, 1) advance(5)
+    eq(count(), 0)
+    eq(said("holding"), true)
+end)
+test("other clicks do nothing", function()
+    stacks(3, 7) open()
+    BTN, CTRL = "LeftButton", true
+    HandleModifiedItemClick("[l]", loc(0, 1))
+    BTN, SHIFT = "RightButton", true
+    HandleModifiedItemClick("[l]", loc(0, 1))
+    SHIFT, CTRL = false, false
+    HandleModifiedItemClick("[l]", loc(0, 1))
+    ALT = true
+    HandleModifiedItemClick("[l]")
+    HandleModifiedItemClick("[l]", loc(6, 1))
+    HandleModifiedItemClick(nil, loc(0, 1))
+    ALT = false
+    advance(3)
+    eq(count(), 0)
+    SendMailFrame:Hide()
+    click(0, 1) advance(3)
+    eq(count(), 0)
+    eq(#used, 0)
+end)
+test("chosen click", function()
+    ns.NextClick("item")
+    eq(ns.db.clickItem, "ctrl")
+    eq(ns.db.clickKind, "alt", "swapped")
+    ns.NextClick("item")
+    eq(ns.db.clickItem, "ctrlalt")
+    eq(ns.ClickFor("never").key, "ctrl")
+    stacks(3, 7) open() neverClick(0, 1) advance(3)
+    eq(count(), 3)
+end)
+test("broken clicks are put right", function()
+    fresh({ clickItem = "ctrl", clickKind = "ctrl", click = "ctrl" })
+    eq(ns.db.clickItem, "alt")
+    eq(ns.db.clickKind, "ctrl")
+    eq(ns.db.click, nil)
+end)
+test("category click", function()
+    stacks(3, 7) stacks(2, 9, 3) stacks(4, 8, 5) stacks(1, 10, 9)
+    open() kindClick(0, 4) advance(3)
+    eq(count(), 5)
+    eq(mail[1][2], 4, "clicked first")
+    eq(said("added 5 stacks."), true)
+end)
+test("leather goods and leather armor are apart", function()
+    stacks(2, 8) stacks(3, 10, 2)
+    open() kindClick(0, 1) advance(3)
+    eq(count(), 2)
+    eq(ns.KindName("4:2"), "Leather (Armor)")
+    eq(ns.KindName("99:1"), "99:1")
+end)
+test("category over several mails", function()
+    stacks(10, 7) stacks(10, 9, 10) open() write("A B") kindClick(0, 1) advance(5)
+    eq(count(), 12)
+    eq(said("8 left"), true)
+    send() advance(5)
+    eq(count(), 8)
+end)
+test("an item wanted twice is counted once", function()
+    stacks(20, 7) open() write("A B") click(0, 1) advance(5) kindClick(0, 1) advance(5)
+    eq(said("the mail is full, 8 stacks left"), true)
+end)
+test("item without a category", function()
+    stacks(2, 55) open() kindClick(0, 1) advance(3)
+    eq(count(), 0)
+end)
+test("never mail", function()
+    stacks(3, 7) stacks(2, 9, 3)
+    open() neverClick(0, 1)
+    eq(ns.db.never[7], "link")
+    click(0, 1) advance(3)
+    eq(count(), 0)
+    eq(said("never-mail list. Ctrl + Alt + right-click takes it off"), true)
+    kindClick(0, 4) advance(3)
+    eq(count(), 2)
+    neverClick(0, 1)
+    eq(ns.db.never[7], nil)
+end)
+test("never page", function()
+    stacks(1, 7) open() neverClick(0, 1)
+    ns.panel.options._s.OnClick()
+    eq(ns.panel.neverButton.text:GetText(), "Never mail (1)")
+    ns.panel.neverButton._s.OnClick()
+    eq(ns.Page(), "never")
+    local row = ns.rowFrames[2]
+    eq(row.text:GetText(), "link")
+    row._s.OnClick(row, "LeftButton")
+    eq(to(), "")
+    row._s.OnClick(row, "RightButton")
+    eq(next(ns.db.never), nil)
+    ns.panel.options._s.OnClick()
+    eq(ns.Page(), "settings")
+end)
+local function leather()
+    local g = ns.NewGroup("Stuff")
+    ns.KIND_ITEMS = { ["7:5"] = { 7, 9 }, ["7:6"] = { 8 } }
+    ns.AddKind(g, "7:5")
+    ns.AddToGroup(g, 10, "[Armor piece]")
+    return g
+end
+test("groups and fill", function()
+    stacks(3, 7) stacks(2, 9, 3) stacks(4, 8, 5) stacks(2, 10, 9)
+    open() write("Perry Porter")
+    ns.panel.fill._s.OnClick()
+    eq(said("no groups are ticked for Perry Porter"), true)
+    leather()
+    ns.panel.groups._s.OnClick()
+    eq(ns.Page(), "groups")
+    eq(ns.panel.add.text:GetText(), "Edit groups")
+    local row = ns.rowFrames[2]
+    eq(row.text:GetText(), "Stuff (3)")
+    eq(row.tick:IsShown(), false)
+    row._s.OnClick(row, "LeftButton")
+    eq(row.tick:IsShown(), true)
+    ns.panel.fill._s.OnClick()
+    advance(5)
+    eq(count(), 7)
+end)
+test("ticks belong to a name", function()
+    local g = leather()
+    ns.Tick("Perry Porter", g.id)
+    eq(ns.IsTicked("perry porter", g.id), true)
+    eq(ns.IsTicked("Maple Hess", g.id), false)
+    eq(ns.IsTicked(nil, g.id), false)
+    ns.Tick(nil, g.id)
+    eq(ns.IsTicked(nil, g.id), true)
+    ns.Tick("Perry Porter", g.id)
+    eq(ns.db.active["perry porter"], nil)
+end)
+test("fill without a name uses its own ticks", function()
+    stacks(2, 7) open()
+    ns.Tick(nil, leather().id)
+    ns.Fill() advance(3)
+    eq(count(), 2)
+end)
+test("fill with two groups over several mails", function()
+    stacks(10, 7) stacks(10, 8, 10)
+    local a, b = ns.NewGroup("A"), ns.NewGroup("B")
+    ns.AddToGroup(a, 7) ns.AddToGroup(b, 8, "[Hide]") ns.AddToGroup(b, 7)
+    open() write("A B") ns.Tick("A B", a.id) ns.Tick("A B", b.id)
+    ns.Fill() advance(5)
+    eq(count(), 12)
+    eq(said("8 left"), true)
+    send() advance(5)
+    eq(count(), 8)
+end)
+test("groups skip the never-mail list", function()
+    stacks(3, 7) stacks(2, 9, 3)
+    open() neverClick(0, 1)
+    ns.Tick(nil, leather().id)
+    ns.Fill() advance(3)
+    eq(count(), 2)
+end)
+test("group names, delete and reuse of the number", function()
+    local a, b = ns.NewGroup(), ns.NewGroup()
+    eq(a.name, "New group") eq(b.name, "New group 2")
+    ns.RenameGroup(a, "  Zed ") ns.RenameGroup(b, "   ")
+    eq(a.name, "Zed") eq(b.name, "New group 2")
+    eq(ns.Groups()[1], b)
+    ns.Tick("A B", b.id)
+    ns.DeleteGroup(b.id)
+    eq(#ns.db.groups, 1)
+    local c = ns.NewGroup("C")
+    eq(ns.IsTicked("A B", c.id), false)
+end)
+test("old rules become groups", function()
+    fresh({ rules = { ["maple morgan"] = { items = {}, kinds = { ["7:6"] = "Leather" } },
+                      ["perry porter"] = { items = { [7] = "Linen" }, kinds = { ["7:6"] = "Leather" } } } })
+    eq(ns.db.rules, nil)
+    eq(#ns.db.groups, 2)
+    local g = ns.Groups()
+    eq(g[1].name, "Leather") eq(g[2].name, "perry porter")
+    eq(ns.IsTicked("Maple Morgan", g[1].id), true)
+    eq(ns.IsTicked("Maple Morgan", g[2].id), false)
+    eq(g[1].kinds, nil)
+    eq(g[1].items[2318], true, "Light Leather")
+    eq(g[1].items[2589], nil, "no cloth")
+    eq(ns.GroupSize(g[1]) > 50, true)
+    eq(ns.GroupSize(g[2]), ns.GroupSize(g[1]) + 1)
+    fresh(PostmannDB)
+    eq(#ns.db.groups, 2)
+    fresh({ groups = { { id = 3, name = "Cloth", items = {}, kinds = { ["7:5"] = "Cloth", ["4:2"] = "x" } } } })
+    eq(ns.db.groups[1].items[2589], true)
+    eq(ns.db.groups[1].kinds, nil)
+end)
+local function ids(text)
+    local r, l = ns.ReadItems(text), {}
+    for id in pairs(r.items) do l[#l + 1] = id end
+    table.sort(l)
+    return table.concat(l, ","), r
+end
+test("import reads many kinds of text", function()
+    eq(ids("7, 8, 9"), "7,8,9")
+    eq(ids("7\r\n8\n\n9 7"), "7,8,9")
+    eq(ids("https://www.wowhead.com/forever/item=7/linen-9 and https://www.wowhead.com/forever/item=8?bonus=10"), "7,8")
+    eq(ids("|cffffffff|Hitem:7::::::::9:::|h[Linen 10]|h|r"), "7")
+    eq(ids("i:7,i:8::9"), "7,8")
+    eq(ids("7;8|9\t10"), "7,8,9,10")
+    local l, r = ids("7 555 99999999999")
+    eq(l, "7") eq(r.unknown, 2) eq(r.found, 1)
+    l, r = ids("")
+    eq(l, "") eq(r.found, 0)
+    eq(ids(nil), "")
+end)
+test("export and back", function()
+    local g = leather()
+    ns.AddToGroup(g, 8, "[Hide]")
+    eq(ns.ExportGroup(g), "# Stuff\n7, 8, 9, 10")
+    local r = ns.ReadItems(ns.ExportGroup(g))
+    eq(r.name, "Stuff") eq(r.found, 4)
+    local n = ns.NewGroup(r.name)
+    eq(n.name, "Stuff 2")
+    eq(ns.ImportInto(n, r), 4)
+    eq(ns.ImportInto(n, r), 0)
+    eq(ns.ExportGroup(n):gsub("Stuff 2", "Stuff"), ns.ExportGroup(g))
+    ns.RenameGroup(g, "Item 7 and 9")
+    ns.RemoveFromGroup(g, 7) ns.RemoveFromGroup(g, 9)
+    eq(ids(ns.ExportGroup(g)), "8,10", "numbers in the name are no items")
+end)
+test("category adds the list and the bags", function()
+    local g = ns.NewGroup("C")
+    ns.KIND_ITEMS = { ["7:5"] = { 7 } }
+    stacks(1, 9) stacks(1, 8, 1)
+    eq(ns.AddKind(g, "7:5"), 2)
+    eq(g.items[9], true) eq(g.items[8], nil)
+    eq(ns.AddKind(g, "7:5"), 0)
+    eq(ns.AddKind(g, "4:2"), 0)
+end)
+test("move and copy between groups", function()
+    local a, b = ns.NewGroup("A"), ns.NewGroup("B")
+    ns.AddToGroup(a, 7, "[Linen]") ns.AddToGroup(a, 8)
+    eq(ns.MoveItem(a, b, 7), true)
+    eq(a.items[7], nil) eq(b.items[7], "Linen")
+    eq(ns.MoveItem(a, b, 8, true), true)
+    eq(a.items[8], true) eq(b.items[8], true)
+    eq(ns.MoveItem(a, a, 8), false)
+    eq(ns.MoveItem(a, b, 55), false)
+    eq(a.items[8], true)
+end)
+test("drag in the window", function()
+    local a, b = ns.NewGroup("A"), ns.NewGroup("B")
+    ns.AddToGroup(a, 7) ns.AddToGroup(a, 8)
+    ns.ToggleGroups()
+    local function press(row)
+        MX, DOWN = 0, true
+        row._s.OnMouseDown(row, "LeftButton")
+    end
+    local function move(x)
+        MX = x
+        ns.ghost._s.OnUpdate(ns.ghost)
+    end
+    local function release()
+        DOWN = false
+        ns.ghost._s.OnUpdate(ns.ghost)
+    end
+    local row, target = ns.itemRows[2], ns.groupRows[2]
+    eq(row.line.item, 7)
+    -- a click without moving is no drag
+    target.mouse = true
+    press(row) move(3)
+    eq(ns.ghost.text:IsShown(), false)
+    release()
+    eq(a.items[7], "Linen")
+    press(row) move(40)
+    eq(ns.ghost.text:GetText(), "Move to B: Linen")
+    release()
+    eq(ns.ghost:IsShown(), false)
+    eq(a.items[7], nil) eq(b.items[7], "Linen")
+    eq(said("Linen moved to B."), true)
+    -- Ctrl held from the start, or pressed on the way
+    row = ns.itemRows[1]
+    CTRL = true
+    press(row) move(40)
+    eq(ns.ghost.text:GetText(), "Copy to B: Hide")
+    release()
+    CTRL = false
+    eq(a.items[8], "Hide") eq(b.items[8], "Hide")
+    eq(said("Hide copied to B."), true)
+    press(row) move(40)
+    SHIFT = true
+    move(41)
+    release()
+    SHIFT = false
+    eq(said("Hide is already in B."), true)
+    eq(a.items[8], "Hide")
+    -- over its own group, or outside
+    target.mouse = false
+    ns.groupRows[1].mouse = true
+    press(row) move(40)
+    eq(ns.ghost.text:GetText(), "Hide")
+    release()
+    ns.groupRows[1].mouse = false
+    press(row) move(40) release()
+    eq(a.items[8], "Hide")
+    -- the window closes in the middle of it
+    target.mouse = true
+    press(row) move(40)
+    ns.groupsWindow.close._s.OnClick()
+    eq(ns.ghost:IsShown(), false)
+    release()
+    eq(a.items[8], "Hide")
+    -- not while an item from the bags is held, and not with the right button
+    ns.ToggleGroups()
+    HELD = 9
+    press(ns.itemRows[1])
+    eq(ns.ghost:IsShown(), false)
+    HELD = nil
+    ns.itemRows[1]._s.OnMouseDown(ns.itemRows[1], "RightButton")
+    eq(ns.ghost:IsShown(), false)
+    MX, DOWN = nil, nil
+end)
+test("drop from the bags", function()
+    local a, b = ns.NewGroup("A"), ns.NewGroup("B")
+    ns.ToggleGroups()
+    local w = ns.groupsWindow
+    eq(w.title:GetText(), "Postmann groups")
+    HELD = 7
+    ns.groupEvents._s.OnEvent(nil, "CURSOR_CHANGED")
+    eq(w.title:GetText(), "Put the item back in your bags")
+    ns.groupRows[2]._s.OnReceiveDrag(ns.groupRows[2])
+    eq(b.items[7], "Held 7") eq(a.items[7], nil)
+    eq(said("[Held 7] added to B"), true)
+    -- on the list: the chosen group
+    w.items._s.OnReceiveDrag(w.items)
+    eq(a.items[7] ~= nil, true)
+    w.items._s.OnMouseUp(w.items)
+    eq(said("already in A"), true)
+    -- a click with an item in the hand adds too, and does not choose
+    HELD = 9
+    ns.groupRows[2]._s.OnClick(ns.groupRows[2], "LeftButton")
+    eq(b.items[9] ~= nil, true)
+    eq(w.name:GetText(), "A")
+    -- a click on a line does not take it out
+    ns.itemRows[1]._s.OnClick(ns.itemRows[1], "RightButton")
+    eq(a.items[7] ~= nil, true)
+    HELD = nil
+    ns.groupEvents._s.OnEvent(nil, "CURSOR_CHANGED")
+    eq(w.title:GetText(), "Postmann groups")
+    w._s.OnMouseUp(w)
+    ns.groupRows[2]._s.OnClick(ns.groupRows[2], "LeftButton")
+    eq(w.name:GetText(), "B")
+end)
+test("bag counts", function()
+    stacks(3, 7) stacks(2, 9, 3) stacks(4, 8, 5)
+    bags[0][1].isBound = true
+    bags[0][4].isLocked = true
+    ns.db.never[8] = "x"
+    local f = ns.BagItems()
+    eq(f[7].stacks, 2) eq(f[7].total, 40) eq(f[9].stacks, 1) eq(f[8], nil)
+    local a, b = ns.NewGroup("A"), ns.NewGroup("B")
+    ns.AddToGroup(a, 7) ns.AddToGroup(b, 7) ns.AddToGroup(b, 9)
+    eq(ns.GroupStacks(b, f), 3)
+    eq(ns.NameStacks("X Y", f), 0)
+    ns.Tick("X Y", a.id) ns.Tick("X Y", b.id)
+    eq(ns.NameStacks("x y", f), 3, "each stack once")
+    eq(table.concat(ns.AlsoIn(7, a), ","), "B")
+    eq(#ns.AlsoIn(9, b), 0)
+end)
+test("counts in the panel", function()
+    stacks(3, 7)
+    local a = ns.NewGroup("A")
+    ns.AddToGroup(a, 7)
+    ns.ToggleFavorite("Perry Porter")
+    ns.Tick("Perry Porter", a.id)
+    open()
+    eq(ns.rowFrames[2].count:GetText(), 3)
+    eq(ns.rowFrames[1].count:GetText(), "")
+    write("Perry Porter")
+    ns.panel.groups._s.OnClick()
+    eq(ns.rowFrames[2].count:GetText(), 3)
+    ns.Fill() advance(3)
+    ns.groupEvents._s.OnEvent(nil, "MAIL_SEND_INFO_UPDATE")
+    advance(1)
+    eq(ns.rowFrames[2].count:GetText(), "", "in the mail now")
+end)
+test("undo", function()
+    local g = ns.Change("new", function() return ns.NewGroup("A") end)
+    ns.Tick("X Y", g.id)
+    eq(ns.Change("nothing", function() return false end), false)
+    ns.Change("add", function() return ns.AddToGroup(g, 7) end)
+    eq(ns.Change("add", function() return ns.AddToGroup(g, 7) end), false)
+    ns.Change("delete", function() ns.DeleteGroup(g.id) return true end)
+    eq(#ns.db.groups, 0) eq(ns.db.active["x y"], nil)
+    eq(ns.Undo(), "delete")
+    eq(ns.db.groups[1].items[7], true) eq(ns.IsTicked("X Y", g.id), true)
+    eq(ns.Undo(), "add")
+    eq(ns.db.groups[1].items[7], nil)
+    eq(ns.Undo(), "new")
+    eq(#ns.db.groups, 0)
+    eq(ns.Undo(), nil) eq(ns.CanUndo(), nil)
+    for i = 1, 30 do ns.Change("n" .. i, function() return ns.NewGroup("N") end) end
+    local n = 0
+    while ns.Undo() do n = n + 1 end
+    eq(n, 20)
+end)
+test("undo keeps later names and ticks", function()
+    local a = ns.NewGroup("A")
+    ns.Change("add", function() return ns.AddToGroup(a, 7) end)
+    ns.RenameGroup(a, "Better")
+    ns.Tick("X Y", a.id)
+    local b = ns.Change("new", function() return ns.NewGroup("B") end)
+    ns.Tick("X Y", b.id)
+    ns.Undo() ns.Undo()
+    eq(#ns.db.groups, 1)
+    eq(ns.db.groups[1].name, "Better") eq(ns.db.groups[1].items[7], nil)
+    eq(ns.IsTicked("X Y", a.id), true) eq(ns.IsTicked("X Y", b.id), false)
+end)
+test("damaged groups are repaired", function()
+    fresh({ groups = { "x", { id = 1, name = "A", items = { [7] = "Linen", ["8"] = 1, bad = true, [-1] = true, [1.5] = true } },
+                       { id = 1, name = "  ", items = 5 }, { name = 7 }, k = { id = "9", name = "K", items = {} } },
+            active = { ["x y"] = { [1] = true, [44] = true }, [3] = {}, bad = 1 },
+            rules = { ["o k"] = { items = { [7] = "L" } } } })
+    local ids, names = {}, {}
+    for _, g in ipairs(ns.Groups()) do
+        eq(ids[g.id], nil, "own number")
+        ids[g.id] = true
+        names[#names + 1] = g.name
+        eq(type(g.items), "table")
+    end
+    eq(table.concat(names, "|"), "A|Group|Group|K|o k")
+    local a = ns.Groups()[1]
+    eq(a.items[7], "Linen") eq(a.items[8], true) eq(ns.GroupSize(a), 2)
+    eq(ns.db.active[3], nil) eq(ns.db.active.bad, nil)
+    open() ns.ToggleGroups()
+end)
+local function pressRow(row) MX, DOWN = 0, true row._s.OnMouseDown(row, "LeftButton") end
+local function releaseRow() DOWN = false ns.ghost._s.OnUpdate(ns.ghost) end
+local function pick(i) pressRow(ns.itemRows[i]) releaseRow() end
+test("select several, move, remove and undo", function()
+    local a, b = ns.NewGroup("A"), ns.NewGroup("B")
+    for _, id in ipairs({ 7, 8, 9, 10 }) do ns.AddToGroup(a, id, "[i" .. id .. "]") end
+    ns.ToggleGroups()
+    local w = ns.groupsWindow
+    -- Hide(8), Linen(7), i10, i9 in order
+    eq(ns.itemRows[1].line.item, 8) eq(ns.itemRows[2].line.item, 7)
+    pick(1)
+    SHIFT = true pick(3) SHIFT = false
+    CTRL = true pick(2) CTRL = false
+    -- 8 and the third are selected
+    ns.groupRows[2].mouse = true
+    pressRow(ns.itemRows[3])
+    MX = 50
+    ns.ghost._s.OnUpdate(ns.ghost)
+    eq(ns.ghost.text:GetText(), "Move to B: 2 items")
+    releaseRow()
+    eq(ns.GroupSize(a), 2) eq(ns.GroupSize(b), 2) eq(a.items[7] ~= nil, true)
+    w.undo._s.OnClick()
+    eq(ns.GroupSize(ns.Groups()[1]), 4) eq(ns.GroupSize(ns.Groups()[2]), 0)
+    eq(said("undid moving"), true)
+    -- remove a selection, or only the one clicked
+    pick(1)
+    CTRL = true pick(2) CTRL = false
+    ns.itemRows[4]._s.OnClick(ns.itemRows[4], "RightButton")
+    eq(ns.GroupSize(ns.Groups()[1]), 3)
+    pick(1)
+    CTRL = true pick(2) CTRL = false
+    ns.itemRows[2]._s.OnClick(ns.itemRows[2], "RightButton")
+    eq(ns.GroupSize(ns.Groups()[1]), 1)
+    w.undo._s.OnClick() w.undo._s.OnClick()
+    eq(ns.GroupSize(ns.Groups()[1]), 4)
+    MX, DOWN = nil, nil
+end)
+test("search", function()
+    local a = ns.NewGroup("A")
+    for _, id in ipairs({ 7, 8, 9 }) do ns.AddToGroup(a, id, "[Thing " .. id .. "]") end
+    ns.ToggleGroups()
+    local w = ns.groupsWindow
+    w.search._text = "LIN"
+    w.search._s.OnTextChanged(w.search, true)
+    eq(ns.itemRows[1].line.item, 7) eq(ns.itemRows[2]:IsShown(), false)
+    w.search._text = "9"
+    w.search._s.OnTextChanged(w.search, true)
+    eq(ns.itemRows[1].line.item, 9)
+    w.search._text = "(%["
+    w.search._s.OnTextChanged(w.search, true)
+    eq(ns.itemRows[1]:IsShown(), false)
+    eq(w.help:GetText(), "Nothing found in this group.")
+    ns.groupRows[1]._s.OnClick(ns.groupRows[1])
+    eq(w.search:GetText(), "")
+    eq(ns.itemRows[3]:IsShown(), true)
+end)
+test("undo a delete from the window", function()
+    ns.ToggleGroups()
+    local w = ns.groupsWindow
+    eq(w.undo:IsShown(), false)
+    w.new._s.OnClick()
+    eq(w.undo:IsShown(), true)
+    w.delete._s.OnClick() w.delete._s.OnClick()
+    eq(#ns.db.groups, 0)
+    w.undo._s.OnClick()
+    eq(#ns.db.groups, 1)
+    eq(w.name:GetText(), "New group")
+end)
+test("drop without a group", function()
+    ns.ToggleGroups()
+    HELD = 7
+    ns.groupsWindow._s.OnReceiveDrag(ns.groupsWindow)
+    eq(said("make a group first"), true)
+end)
+test("the window", function()
+    stacks(2, 7) stacks(1, 8, 2)
+    ns.KIND_ITEMS = { ["7:6"] = { 8 } }
+    ns.ToggleGroups()
+    local w = ns.groupsWindow
+    eq(w:IsShown(), true)
+    eq(w.noGroups:IsShown(), true)
+    eq(w.name:IsShown(), false)
+    w.new._s.OnClick()
+    w.name._text = "Cloth things"
+    w.name._s.OnTextChanged(w.name, true)
+    eq(ns.db.groups[1].name, "Cloth things")
+    eq(ns.groupRows[1].text:GetText(), "Cloth things (0)")
+    -- clicks in the bags, without a mailbox
+    click(0, 1) kindClick(0, 3)
+    eq(ns.GroupSize(ns.db.groups[1]), 2)
+    eq(#used, 0)
+    eq(said("1 item of Leather added to Cloth things"), true)
+    eq(ns.itemRows[1].text:GetText(), "Hide")
+    eq(ns.itemRows[2].text:GetText(), "Linen")
+    ns.itemRows[1]._s.OnClick(ns.itemRows[1], "LeftButton")
+    eq(ns.GroupSize(ns.db.groups[1]), 2)
+    ns.itemRows[1]._s.OnClick(ns.itemRows[1], "RightButton")
+    eq(ns.GroupSize(ns.db.groups[1]), 1)
+    -- IDs
+    w.id:SetText("9 10")
+    w.add._s.OnClick()
+    eq(ns.GroupSize(ns.db.groups[1]), 3)
+    eq(w.id:GetText(), "")
+    eq(#asked > 0, true, "asks for unknown names")
+    w.id:SetText("555")
+    w.add._s.OnClick()
+    eq(said("no item with that ID"), true)
+    local n = #asked
+    ns.groupEvents._s.OnEvent(nil, "ITEM_DATA_LOAD_RESULT")
+    advance(1)
+    eq(#asked, n, "asks once")
+    -- import as new
+    w.import._s.OnClick()
+    eq(w.scroll:IsShown(), true)
+    w.box:SetText("# Hides\n8, 555")
+    eq(w.status:GetText(), "1 found, 1 not items in this game.")
+    w.toNew._s.OnClick()
+    eq(#ns.db.groups, 2)
+    eq(w.name:GetText(), "Hides")
+    -- import into the chosen one
+    w.import._s.OnClick()
+    w.box:SetText("nothing")
+    w.toGroup._s.OnClick()
+    eq(said("found no item IDs"), true)
+    w.box:SetText("7")
+    w.toGroup._s.OnClick()
+    eq(ns.GroupSize(ns.Group(2)), 2)
+    -- export
+    w.export._s.OnClick()
+    eq(w.box:GetText(), "# Hides\n7, 8")
+    w.box._text = "broken"
+    w.box._s.OnTextChanged(w.box, true)
+    eq(w.box:GetText(), "# Hides\n7, 8")
+    w.back._s.OnClick()
+    eq(w.items:IsShown(), true)
+    -- delete asks first
+    w.delete._s.OnClick()
+    eq(#ns.db.groups, 2)
+    eq(w.delete.text:GetText(), "Really?")
+    advance(4)
+    eq(w.delete.text:GetText(), "Delete")
+    w.delete._s.OnClick() w.delete._s.OnClick()
+    eq(#ns.db.groups, 1)
+    ns.groupRows[1]._s.OnClick(ns.groupRows[1])
+    ns.db.skin = "modern"
+    ns.ApplySkin()
+    w.close._s.OnClick()
+    eq(w:IsShown(), false)
+    eq(ns.EditedGroup(), nil)
+end)
+test("choosing another group ends the naming", function()
+    ns.NewGroup("A") ns.NewGroup("B")
+    ns.ToggleGroups()
+    local w = ns.groupsWindow
+    local focus = true
+    w.name.HasFocus = function() return focus end
+    w.name.ClearFocus = function(self) focus = false self._s.OnEditFocusLost(self) end
+    ns.groupRows[2]._s.OnClick(ns.groupRows[2])
+    eq(focus, false)
+    eq(w.name:GetText(), "B")
+    eq(ns.db.groups[1].name, "A")
+end)
+test("window closed, clicks add to the mail again", function()
+    stacks(2, 7) open() leather()
+    ns.ToggleGroups()
+    click(0, 1) advance(2)
+    eq(count(), 0)
+    ns.ToggleGroups()
+    click(0, 1) advance(2)
+    eq(count(), 2)
+end)
+test("slash command", function()
+    SlashCmdList.POSTMANN("groups")
+    eq(ns.groupsWindow:IsShown(), true)
+end)
+test("a folded panel adds to the mail", function()
+    stacks(1, 7) open()
+    ns.panel.groups._s.OnClick()
+    ns.panel.fold._s.OnClick()
+    click(0, 1) advance(3)
+    eq(count(), 1)
+end)
+test("warning for a new name", function()
+    open()
+    eq(ns.guard, nil)
+    write("New Name")
+    eq(ns.guard:IsShown(), true)
+    ns.guard._s.OnClick()
+    eq(ns.guard:IsShown(), false)
+    eq(said("you haven't mailed New Name before"), true)
+    write("New Nam")
+    eq(ns.guard:IsShown(), true, "another name asks again")
+    write("New Name")
+    eq(ns.guard:IsShown(), true)
+    ns.guard._s.OnClick()
+    send() advance(1)
+    eq(to(), "New Name")
+    eq(ns.guard:IsShown(), false, "known now")
+    write("")
+    eq(ns.guard:IsShown(), false)
+    write("guild mate")
+    eq(ns.guard:IsShown(), false)
+    write("brave miller")
+    eq(ns.guard:IsShown(), false)
+    write("Typo")
+    eq(ns.guard:IsShown(), true)
+    SendMailFrame:Hide()
+    eq(ns.guard:IsShown(), false)
+end)
+test("warning stays known after the recent list is full, and can be off", function()
+    open() write("Old Friend") send() advance(1)
+    for i = 1, 20 do ns.AddRecent("N " .. i) end
+    eq(ns.IsNewName("old friend"), false)
+    ns.db.warn = false
+    write("Somebody New")
+    eq(ns.guard == nil or not ns.guard:IsShown(), true)
+end)
+test("sending before adding is done", function()
+    stacks(20, 7) open() write("A B") click(0, 1) advance(0.35)
+    eq(count() < 12, true)
+    send() advance(5)
+    eq(count(), 12)
+end)
+
+test("list", function()
+    ns.db.chars["Perry Porter"] = { class = "ROGUE", faction = "Alliance" }
+    ns.db.chars["Horde Guy"] = { faction = "Horde" }
+    ns.AddRecent("Friend One") ns.AddRecent("perry porter")
+    ns.ToggleFavorite("Zed Last") ns.ToggleFavorite("Abe First")
+    local t = {}
+    for _, r in ipairs(ns.Rows()) do t[#t + 1] = r.header and "#" .. r.header or r.name end
+    eq(table.concat(t, "|"), "#Favorites|Abe First|Zed Last|#My characters|Perry Porter|#Recent|Friend One")
+end)
+test("favorites", function()
+    ns.ToggleFavorite("Friend One")
+    eq(ns.IsFavorite("friend one"), true)
+    ns.ToggleFavorite("friend one")
+    eq(#ns.db.favorites, 0)
+    eq(ns.db.recent[1], "Friend One")
+end)
+test("recent limit and order", function()
+    for i = 1, 20 do ns.AddRecent("N " .. i) end
+    ns.AddRecent("n 10")
+    eq(#ns.db.recent, 15)
+    eq(ns.db.recent[1], "N 10")
+end)
+test("remove", function()
+    ns.AddRecent("A B")
+    ns.Remove("recent", "a b")
+    eq(#ns.db.recent, 0)
+    ns.ToggleFavorite("A B")
+    ns.Remove("favorite", "A B")
+    eq(#ns.db.favorites, 0)
+end)
+test("panel opens, folds, closes", function()
+    open()
+    eq(ns.panel:IsShown(), true)
+    ns.panel.fold._s.OnClick()
+    eq(ns.panel.body:IsShown(), false)
+    SendMailFrame:Hide()
+    eq(ns.panel:IsShown(), false)
+end)
+test("panel buttons", function()
+    open() write("Perry Porter")
+    ns.panel.add._s.OnClick()
+    eq(ns.db.favorites[1], "Perry Porter")
+    ns.panel.add._s.OnClick()
+    eq(#ns.db.favorites, 1)
+    ns.panel.keep._s.OnClick()
+    eq(ns.db.keep, false)
+    ns.panel.options._s.OnClick()
+    eq(ns.panel.settings:IsShown(), true)
+    eq(ns.panel.list:IsShown(), false)
+    eq(ns.panel.clicks.item.text:GetText(), "Alt + right-click")
+    ns.panel.clicks.item._s.OnClick()
+    eq(ns.panel.clicks.item.text:GetText(), "Ctrl + right-click")
+    eq(ns.panel.clicks.kind.text:GetText(), "Alt + right-click")
+    ns.panel.warn._s.OnClick()
+    eq(ns.db.warn, false)
+    ns.panel.options._s.OnClick()
+    eq(ns.panel.list:IsShown(), true)
+    SlashCmdList.POSTMANN("reset")
+end)
+test("skins", function()
+    local atlas
+    C_Texture = { GetAtlasInfo = function() return {} end }
+    NineSliceUtil = { GetLayout = function() return {} end, ApplyLayoutByName = function(f, n) atlas = n end }
+    open()
+    eq(ns.db.skin, "game")
+    eq(atlas, "InsetFrameTemplate")
+    eq(ns.panel.metal:IsShown(), true)
+    eq(ns.panel.fold.art:IsShown(), true)
+    ns.panel.skins[2]._s.OnClick()
+    eq(ns.db.skin, "modern")
+    eq(ns.panel.metal:IsShown(), false)
+    eq(ns.panel.fold.art:IsShown(), false)
+    eq(ns.panel.skins[2].check:IsShown(), true)
+    ns.panel.skins[1]._s.OnClick()
+    eq(ns.panel.metal:IsShown(), true)
+    ns.panel.fold._s.OnClick()
+    eq(ns.panel.metal:IsShown(), false, "folded")
+    ns.panel.fold._s.OnClick()
+    NineSliceUtil, C_Texture = nil, nil
+end)
+test("game skin without the game's border", function()
+    open()
+    eq(ns.panel.metal, nil)
+    eq(ns.panel:IsShown(), true)
+end)
+test("a broken border is left out", function()
+    NineSliceUtil = { GetLayout = function() return {} end, ApplyLayoutByName = function() error("x") end }
+    open()
+    NineSliceUtil = nil
+    eq(ns.panel.metal, nil)
+end)
+test("panel rows", function()
+    ns.ToggleFavorite("Perry Porter")
+    open()
+    local row = ns.rowFrames[2]
+    row._s.OnClick(row, "LeftButton")
+    eq(to(), "Perry Porter")
+    row.star._s.OnClick()
+    eq(#ns.db.favorites, 0)
+    row._s.OnClick(row, "RightButton")
+    eq(#ns.Rows(), 0)
+end)
+test("broken settings", function()
+    fresh({ favorites = 1, recent = "x" })
+    open()
+    eq(#ns.Rows(), 0)
+end)
+
+local function fill()
+    inbox = {
+        { subject = "Auction successful: Wool", invoice = "seller", money = 12345 },
+        { subject = "Auction won: Silk", invoice = "buyer", items = { 1 } },
+        { subject = "Auction cancelled: Linen (20)", items = { 2 } },
+        { subject = "Auction expired (Iron)", items = { 3 } },
+        { subject = "hello", items = { 4, 5 }, money = 200, letter = true },
+        { subject = "cod", items = { 6 }, cod = 100 },
+        { subject = "gm", items = { 7 }, gm = true },
+        { subject = "Auction successful: Ore", money = 100 },
+        { subject = "text only" },
+        { subject = "pending", invoice = "seller_temp_invoice" },
+    }
+end
+local function same(n, subject, item)
+    for i = 1, n do inbox[i] = { subject = subject, items = { item } } end
+end
+local function openInbox() InboxFrame:Show() end
+local function left()
+    local l = {}
+    for _, m in ipairs(inbox) do l[#l + 1] = m.subject end
+    return table.concat(l, "|")
+end
+test("kinds of mail", function()
+    fill()
+    local n = ns.CountMail()
+    eq(n.sold, 2) eq(n.bought, 1) eq(n.cancelled, 1) eq(n.expired, 1) eq(n.other, 1)
+end)
+test("all sold, and the rest is left", function()
+    fill() openInbox() ns.InboxStart("sold") advance(10)
+    eq(#inbox, 8)
+    eq(taken, 2)
+    eq(said("All Sold: 2 mails opened, 1g 24s 45c."), true)
+    eq(OPENING, false)
+end)
+test("each kind takes its own", function()
+    fill() openInbox()
+    for _, c in ipairs(ns.CATEGORIES) do ns.InboxStart(c.key) advance(10) end
+    eq(left(), "hello|cod|gm|text only|pending")
+    eq(inbox[1].money, 0)
+    eq(#inbox[1].items, 0)
+    eq(inbox[2].items[1], 6)
+    eq(said("All Other: 1 mail opened, 2s."), true)
+end)
+test("same mail many times", function()
+    same(60, "Auction expired (Iron)", 3)
+    FREE = 100
+    openInbox() ns.InboxStart("expired") advance(60)
+    eq(#inbox, 0)
+    eq(taken, 60)
+end)
+test("full bags", function()
+    same(5, "Auction expired (Iron)", 3)
+    FREE = 2
+    openInbox() ns.InboxStart("expired") advance(20)
+    eq(#inbox, 3)
+    eq(said("bags are full"), true)
+end)
+test("money needs no bag room", function()
+    fill()
+    FREE = 0
+    openInbox() ns.InboxStart("sold") advance(20)
+    eq(#inbox, 8)
+end)
+test("an item the game refuses is passed over", function()
+    inbox = { { subject = "a", items = { 9 } }, { subject = "b", items = { 8 } } }
+    refuse = 9
+    openInbox() ns.InboxStart("other") advance(20)
+    eq(left(), "a")
+    eq(taken, 2)
+end)
+test("money the game refuses is passed over", function()
+    inbox = { { subject = "a", money = 5 }, { subject = "b", items = { 8 } } }
+    openInbox()
+    SILENT = true
+    ns.InboxStart("other")
+    SILENT = false
+    ns.InboxFailed(nil)
+    advance(20)
+    eq(left(), "a")
+    eq(said("All Other: 1 mail opened."), true)
+end)
+test("asks once and gives up when nothing happens", function()
+    inbox = { { subject = "a", money = 5 } }
+    SILENT = true
+    openInbox() ns.InboxStart("other") advance(60)
+    eq(taken, 1)
+    eq(said("could not be taken"), true)
+    eq(ns.InboxBusy(), false)
+end)
+test("server never done", function()
+    inbox = { { subject = "a", money = 5 } }
+    SILENT = true
+    openInbox() ns.InboxStart("other")
+    PENDING = true
+    advance(60)
+    eq(said("does not answer"), true)
+end)
+test("closing the inbox stops", function()
+    same(9, "a", 3)
+    openInbox() ns.InboxStart("other") advance(0.6) InboxFrame:Hide() advance(20)
+    eq(#inbox > 5, true)
+    eq(ns.InboxBusy(), false)
+    eq(OPENING, false)
+end)
+test("the game's own Open All comes first", function()
+    fill() openInbox()
+    OpenAllMail.on = false
+    ns.InboxStart("sold")
+    eq(taken, 0)
+    OpenAllMail.on = true
+    ns.InboxStart("sold")
+    OpenAllMail.on = false
+    advance(5)
+    eq(ns.InboxBusy(), false)
+end)
+test("stop with the arrow", function()
+    same(9, "a", 3)
+    openInbox() ns.InboxStart("other") advance(0.6)
+    ns.inboxArrow._s.OnClick()
+    eq(ns.InboxBusy(), false)
+    advance(5)
+    eq(#inbox > 5, true)
+end)
+test("menu", function()
+    fill() openInbox()
+    ns.inboxArrow._s.OnClick()
+    eq(ns.inboxMenu:IsShown(), true)
+    eq(ns.inboxMenu.rows[1].count:GetText(), 2)
+    ns.inboxMenu.rows[1]._s.OnClick()
+    eq(ns.inboxMenu:IsShown(), false)
+    advance(10)
+    eq(#inbox, 8)
+    ns.inboxArrow._s.OnClick()
+    ns.db.skin = "modern"
+    ns.ApplySkin()
+    eq(ns.inboxArrow.red, true)
+    InboxFrame:Hide()
+    eq(ns.inboxMenu:IsShown(), false)
+    eq(ns.inboxArrow:IsShown(), false)
+end)
+test("more mail waiting is mentioned", function()
+    fill()
+    LATER = 40
+    openInbox() ns.InboxStart("sold") advance(10)
+    eq(said("40 more are not in the inbox yet"), true)
+end)
+test("secret headers are left alone", function()
+    issecretvalue = function(v) return v == 777 end
+    inbox = { { subject = "a", money = 777 } }
+    local n = ns.CountMail()
+    issecretvalue = nil
+    eq(next(n), nil)
+end)
+
+io.write(passed .. " passed, " .. failed .. " failed\n")
+FAILED = failed > 0

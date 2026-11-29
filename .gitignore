@@ -1,0 +1,7 @@
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.swp
+dist/
+__pycache__/

@@ -1,0 +1,47 @@
+# Postmann
+
+Postmann makes it quicker to mail things to your alts and friends in WoW Forever. It adds a small list beside the normal mail window, so you keep the window you know.
+
+## The recipient stays
+
+The name in the To field stays after you press Send, and it comes back the next time you open Send Mail. Every one of your characters remembers its own last recipient. Both names are kept, so "Brave Miller" doesn't turn into "Brave".
+
+The list shows your favorites, your own characters and the last 15 people you sent to. Click a name to fill it in, or the star to make it a favorite.
+
+## Adding items
+
+With the Send Mail tab open, right-click items in your bags with a key held:
+
+- Alt + right-click adds all your stacks of that item.
+- Ctrl + right-click adds everything of the same kind, for example all cloth or all leather.
+- Ctrl + Alt + right-click puts the item on your never-mail list. Postmann leaves those out.
+
+A mail holds 12 stacks. If you have more, press Send and the next 12 are added for the same person. You always press Send yourself.
+
+## Groups
+
+Make your own groups of items and tick which ones go to whom. Choose your tailor, press Fill mail, and everything in the groups ticked for that character is added. A green number shows how many stacks you have waiting for each name.
+
+In the groups window you can drag items in from your bags, move or copy them between groups, search, and undo mistakes. You can paste a list of item IDs or Wowhead item links to make a group, and export a group as text to give to someone else.
+
+## Opening mail
+
+The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each. COD mail and mail from a GM is left for you to open.
+
+## Good to know
+
+- The first time you send to a name you haven't mailed before, you have to press Send twice. It catches typos, and you can turn it off in Settings.
+- After you drop an item from your bags on a group, it stays in your hand and you put it back yourself. If an addon does that for you, the game can block your action bars in combat.
+- Your own characters show up in the list after you have logged in on them once with Postmann.
+- It looks like the game's own mail window. A flat modern look is in Settings.
+- Postmann is made for mouse and keyboard. It has no gamepad support.
+- If another addon uses Alt + right-click in your bags, you can change the keys in Settings. OneForAll's junk list uses it when Sell junk is turned on.
+
+## Commands
+
+- `/postmann groups` opens the groups window
+- `/postmann reset` moves the list back beside the mail window
+
+## Feedback
+
+Found a bug or have an idea? Leave a comment here or open an issue on [GitHub](https://github.com/saasgard/Postmann/issues).

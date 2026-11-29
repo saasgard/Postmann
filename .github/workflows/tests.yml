@@ -1,0 +1,19 @@
+# Runs tests/run.lua (logic tests with fake WoW functions) on every push and pull request.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.1 (same version as WoW)
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.1.5"
+      - name: Run tests
+        run: lua -e 'DIR="."; dofile("tests/run.lua"); os.exit(FAILED and 1 or 0)'

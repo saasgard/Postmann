@@ -1,0 +1,23 @@
+# Postmann
+
+Mail helper for World of Warcraft Forever.
+
+On the Send Mail tab you get a list beside the mail window with your favorites, your own characters and the last 15 people you sent to. Click a name to fill it in, click the star to make it a favorite, right-click to take it off the list.
+
+The recipient stays in the To field after you send, and comes back the next time you open Send Mail. You can turn this off in the list.
+
+Alt + right-click on an item in your bags adds all your stacks of it to the mail. Ctrl + right-click adds everything in the same category, such as all cloth or all leather. If there are more than 12 stacks, press Send and the next 12 are added for the same recipient. You always press Send yourself.
+
+Ctrl + Alt + right-click puts an item on your never-mail list, or takes it off. Postmann skips the items on it.
+
+Groups are lists of items with a name of your own. Press Groups and then Edit groups (or write `/postmann groups`) to make them. With that window open you can drag items from your bags to a group, or use Alt + right-click on them. Ctrl + right-click adds every item of the same category. Drag an item in the list to another group to move it, and hold Ctrl or Shift to copy it. You can also write item IDs, or press Import and paste a list of IDs or Wowhead links. Export gives you the group as text to share. Ctrl-click and Shift-click select several lines, Undo takes back up to 20 changes, and the search field finds an item in a long group. A green number shows how many stacks you have of a group, or waiting for a name. After you drop an item from your bags it stays in your hand, so put it back in the bag.
+
+On the Groups page you tick the groups you want, and the ticks are remembered for each name. Fill mail puts everything in the ticked groups in the mail.
+
+The first time you send to a name that isn't one of your characters, favorites or guild members, Send has to be pressed twice, so you get a chance to see a typo.
+
+In Settings you can change the clicks, turn off the warning, and switch between the game's own style and a flat modern one.
+
+On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Click the arrow again to stop.
+
+Drag the list to move it. `/postmann reset` puts it back.

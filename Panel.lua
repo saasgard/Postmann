@@ -1,0 +1,715 @@
+-- Postmann - Panel.lua
+-- The list beside the mail window, with a page of settings, in two looks (switched live):
+--   game   - the mail window's own metal frame, stone and red buttons
+--   modern - flat and dark
+-- Only own frames with the game's textures: none of its popups, menus or widget templates, and nothing is added
+-- inside the mail window (keeps the controller interface free of taint).
+
+local ADDON, ns = ...
+
+local WIDTH, HEIGHT, ROW, ROWS = 224, 424, 20, 14
+local LEFT, RIGHT = 12, 10            -- from the panel's sides to the content
+local HEAD, FOOT, FOLDED = 30, 88, 26
+local GOLD = { 1, 0.82, 0 }
+
+ns.SKINS = {
+    { key = "game",   label = "Game style" },
+    { key = "modern", label = "Modern" },
+}
+
+local panel
+local rowFrames = {}
+local skinned = {}                    -- functions that dress a widget: f(game)
+local offset, page = 0, "list"      -- list, groups, never, settings
+ns.rowFrames = rowFrames
+
+-- The page you see, "list" when there is none
+function ns.Page()
+    if not (panel and panel:IsShown()) or ns.db.collapsed then return "list" end
+    return page
+end
+
+local function Game() return ns.db.skin ~= "modern" end
+
+-- Run f now and every time the look changes
+local function Skin(f)
+    skinned[#skinned + 1] = f
+    f(Game())
+end
+
+---------------------------------------------------------------------------
+-- Pieces
+---------------------------------------------------------------------------
+local function HasAtlas(name)
+    return C_Texture ~= nil and C_Texture.GetAtlasInfo ~= nil and C_Texture.GetAtlasInfo(name) ~= nil
+end
+
+local function Fill(f, r, g, b, a, layer)
+    local t = f:CreateTexture(nil, layer or "BACKGROUND")
+    t:SetAllPoints()
+    t:SetColorTexture(r, g, b, a)
+    return t
+end
+
+-- A 1-pixel border; returns a function that shows or hides it
+local function Border(f, a)
+    local all = {}
+    for i, p in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+                         { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local t = f:CreateTexture(nil, "BORDER")
+        t:SetPoint(p[1])
+        t:SetPoint(p[2])
+        if i > 2 then t:SetWidth(1) else t:SetHeight(1) end
+        t:SetColorTexture(1, 1, 1, a)
+        all[i] = t
+    end
+    return function(show)
+        for _, t in ipairs(all) do t:SetShown(show) end
+    end
+end
+
+-- A frame with one of the game's nine-piece borders, or nil if this client has none
+local function NineSlice(parent, layout)
+    if not (NineSliceUtil and NineSliceUtil.ApplyLayoutByName and NineSliceUtil.GetLayout
+        and NineSliceUtil.GetLayout(layout)) then return nil end
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetAllPoints()
+    if not pcall(NineSliceUtil.ApplyLayoutByName, f, layout) then
+        f:Hide()
+        return nil
+    end
+    return f
+end
+
+local function Tiled(f, file, subLevel)
+    local t = f:CreateTexture(nil, "BACKGROUND", nil, subLevel)
+    t:SetTexture(file, "REPEAT", "REPEAT")
+    t:SetHorizTile(true)
+    t:SetVertTile(true)
+    return t
+end
+
+local function Text(f, justify)
+    local t = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t:SetJustifyH(justify or "LEFT")
+    t:SetWordWrap(false)
+    return t
+end
+
+local function Tip(f, title, body)
+    f:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(title, 1, 1, 1)
+        GameTooltip:AddLine(body, nil, nil, nil, true)
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- alwaysGame: red in both looks, for a button on one of the game's own windows
+local function Button(parent, label, onClick, alwaysGame)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(22)
+    local flat, edge = Fill(b, 1, 1, 1, 0.08), Border(b, 0.12)
+    local flatHL = Fill(b, 1, 1, 1, 0.1, "HIGHLIGHT")
+    -- the game's red button: two ends and a middle
+    local red = {}
+    for i, c in ipairs({ { 0, 0.09375 }, { 0.53125, 0.625 }, { 0.09375, 0.53125 } }) do
+        local t = b:CreateTexture(nil, "BACKGROUND")
+        if i < 3 then
+            t:SetWidth(12)
+            t:SetPoint(i == 1 and "TOPLEFT" or "TOPRIGHT")
+            t:SetPoint(i == 1 and "BOTTOMLEFT" or "BOTTOMRIGHT")
+        else
+            t:SetPoint("TOPLEFT", red[1], "TOPRIGHT")
+            t:SetPoint("BOTTOMRIGHT", red[2], "BOTTOMLEFT")
+        end
+        t:SetTexCoord(c[1], c[2], 0, 0.6875)
+        red[i] = t
+    end
+    local redHL = b:CreateTexture(nil, "HIGHLIGHT")
+    redHL:SetAllPoints()
+    redHL:SetTexture("Interface\\Buttons\\UI-Panel-Button-Highlight")
+    redHL:SetTexCoord(0, 0.625, 0, 0.6875)
+    redHL:SetBlendMode("ADD")
+    local function Art(state)
+        for _, t in ipairs(red) do
+            -- setting a file resets nothing but the picture: the coordinates above stay
+            t:SetTexture("Interface\\Buttons\\UI-Panel-Button-" .. state)
+        end
+    end
+    b:SetScript("OnMouseDown", function() Art("Down") end)
+    b:SetScript("OnMouseUp", function() Art("Up") end)
+    b:SetScript("OnHide", function() Art("Up") end)
+    b:SetScript("OnClick", onClick)
+    b.text = Text(b, "CENTER")
+    b.text:SetPoint("LEFT", 4, 0)
+    b.text:SetPoint("RIGHT", -4, 0)
+    b.text:SetText(label)
+    Art("Up")
+    Skin(function(game)
+        game = game or alwaysGame or false
+        b.red = game
+        flat:SetShown(not game)
+        edge(not game)
+        flatHL:SetShown(not game)
+        for _, t in ipairs(red) do t:SetShown(game) end
+        redHL:SetShown(game)
+        b.text:SetFontObject(game and GameFontNormalSmall or GameFontHighlightSmall)
+    end)
+    return b
+end
+
+-- b.Check(on) draws the state
+local function CheckButton(parent, label, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(22)
+    local box = CreateFrame("Frame", nil, b)
+    box:SetPoint("LEFT", 1, 0)
+    local flat, edge = Fill(box, 0, 0, 0, 0.5), Border(box, 0.3)
+    local up = box:CreateTexture(nil, "BACKGROUND")
+    up:SetAllPoints()
+    up:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(box)
+    hl:SetTexture("Interface\\Buttons\\UI-CheckBox-Highlight")
+    hl:SetBlendMode("ADD")
+    b.check = box:CreateTexture(nil, "OVERLAY")
+    b.check:SetPoint("CENTER")
+    b.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    b.text = Text(b)
+    b.text:SetPoint("LEFT", 28, 0)
+    b.text:SetPoint("RIGHT")
+    b.text:SetText(label)
+    b:SetScript("OnClick", onClick)
+    Skin(function(game)
+        box:SetSize(game and 24 or 14, game and 24 or 14)
+        box:ClearAllPoints()
+        box:SetPoint("LEFT", game and 0 or 4, 0)
+        b.check:SetSize(game and 24 or 20, game and 24 or 20)
+        flat:SetShown(not game)
+        edge(not game)
+        up:SetShown(game)
+        hl:SetShown(game)
+        b.text:SetFontObject(game and GameFontNormalSmall or GameFontHighlightSmall)
+    end)
+    b.Check = function(on) b.check:SetShown(on and true or false) end
+    return b
+end
+
+---------------------------------------------------------------------------
+-- Rows of names
+---------------------------------------------------------------------------
+-- The game's auction house star when it exists, else a plain one
+local function SetStar(b, on)
+    local atlas = on and "auctionhouse-icon-favorite" or "auctionhouse-icon-favorite-off"
+    local has = HasAtlas(atlas)
+    if has then b.icon:SetAtlas(atlas) end
+    b.icon:SetShown(has)
+    b.text:SetShown(not has)
+    if on then b.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3]) else b.text:SetTextColor(0.4, 0.4, 0.4) end
+end
+
+local function Bar(f, layer, r, g, b, a)
+    local flat = Fill(f, r, g, b, a, layer)
+    local art = f:CreateTexture(nil, layer)
+    art:SetAllPoints()
+    art:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    art:SetBlendMode("ADD")
+    local game, shown = true, true
+    local function Draw()
+        flat:SetShown(shown and not game)
+        art:SetShown(shown and game)
+    end
+    Skin(function(v) game = v Draw() end)
+    return function(v) shown = v Draw() end
+end
+
+-- for Inbox.lua and GroupsUI.lua
+ns.Skin, ns.Text, ns.Tip, ns.Button, ns.Bar = Skin, Text, Tip, Button, Bar
+ns.FillColor, ns.Border = Fill, Border
+
+local function MakeRow(parent, i)
+    local r = CreateFrame("Button", nil, parent)
+    r:SetHeight(ROW)
+    r:SetPoint("TOPLEFT", 4, -6 - (i - 1) * ROW)
+    r:SetPoint("TOPRIGHT", -4, -6 - (i - 1) * ROW)
+    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r.ShowHover = Bar(r, "HIGHLIGHT", 1, 1, 1, 0.1)
+    r.ShowChosen = Bar(r, "BACKGROUND", 1, 0.82, 0, 0.18)
+    r.text = Text(r)
+    r.text:SetPoint("LEFT", 5, 0)
+    r.text:SetPoint("RIGHT", -22, 0)
+    r.count = Text(r, "RIGHT")
+    r.count:SetTextColor(0.4, 0.9, 0.4)
+    -- the box to tick, on the Groups page
+    r.box = r:CreateTexture(nil, "BORDER")
+    r.box:SetSize(20, 20)
+    r.box:SetPoint("LEFT", 2, 0)
+    r.tick = r:CreateTexture(nil, "ARTWORK")
+    r.tick:SetSize(20, 20)
+    r.tick:SetPoint("LEFT", 2, 0)
+    r.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    Skin(function(game)
+        if game then r.box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up") else r.box:SetColorTexture(1, 1, 1, 0.16) end
+        r.box:SetSize(game and 20 or 14, game and 20 or 14)
+        r.box:ClearAllPoints()
+        r.box:SetPoint("LEFT", game and 2 or 5, 0)
+    end)
+    r.star = CreateFrame("Button", nil, r)
+    r.star:SetSize(18, 18)
+    r.star:SetPoint("RIGHT", -2, 0)
+    r.star.icon = r.star:CreateTexture(nil, "ARTWORK")
+    r.star.icon:SetPoint("CENTER")
+    r.star.icon:SetSize(13, 12)
+    r.star.text = Text(r.star, "CENTER")
+    r.star.text:SetPoint("CENTER")
+    r.star.text:SetText("*")
+    r.star:SetScript("OnClick", function()
+        if not (r.row and r.row.name) then return end
+        ns.ToggleFavorite(r.row.name)
+        ns.RefreshPanel()
+    end)
+    r:SetScript("OnClick", function(_, button)
+        local row = r.row
+        if not row or row.header then return end
+        if row.toggle then
+            row.toggle()
+        elseif button == "RightButton" then
+            if row.remove then row.remove() else ns.Remove(row.kind, row.name) end
+            GameTooltip:Hide()
+        elseif row.name then
+            ns.SetRecipient(row.name)
+        end
+        ns.RefreshPanel()
+    end)
+    r:SetScript("OnEnter", function(self)
+        local row = r.row
+        if not row or row.header then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(row.name or row.text, 1, 1, 1)
+        local waiting = row.name and ns.NameStacks(row.name, ns.BagItems()) or 0
+        if waiting > 0 then
+            GameTooltip:AddLine(("%d %s in your bags for this name."):format(waiting, waiting == 1 and "stack" or "stacks"), 0.4, 0.9, 0.4, true)
+        end
+        GameTooltip:AddLine(row.name and "Click to send to this character. Right-click to take the name off the list."
+            or row.toggle and "Click to turn this group on or off."
+            or "Right-click to take this off the list.", nil, nil, nil, true)
+        GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    Skin(function(game) r.text:SetFontObject(game and GameFontHighlight or GameFontHighlightSmall) end)
+    return r
+end
+
+---------------------------------------------------------------------------
+-- The window
+---------------------------------------------------------------------------
+function ns.PlacePanel()
+    if not panel then return end
+    panel:ClearAllPoints()
+    local p = ns.db.pos
+    if p then
+        panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
+    else
+        panel:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", Game() and 4 or 6, 0)
+    end
+end
+
+-- The button in the top right corner: one of the game's small red ones, or a flat box
+local function CornerButton(f, onClick)
+    local b = CreateFrame("Button", nil, f)
+    b.flat, b.edge = Fill(b, 1, 1, 1, 0.08), Border(b, 0.12)
+    b.flatHL = Fill(b, 1, 1, 1, 0.1, "HIGHLIGHT")
+    b.art = b:CreateTexture(nil, "ARTWORK")
+    b.art:SetAllPoints()
+    b.artHL = b:CreateTexture(nil, "HIGHLIGHT")
+    b.artHL:SetAllPoints()
+    b.artHL:SetBlendMode("ADD")
+    b.text = Text(b, "CENTER")
+    b.text:SetPoint("CENTER")
+    b:SetScript("OnClick", onClick)
+    b.Draw = function(atlas, letter, small)
+        local art = Game() and HasAtlas(atlas) and HasAtlas("RedButton-Highlight")
+        if art then
+            b.art:SetAtlas(atlas)
+            b.artHL:SetAtlas("RedButton-Highlight")
+        end
+        b.art:SetShown(art)
+        b.artHL:SetShown(art)
+        b.flat:SetShown(not art)
+        b.flatHL:SetShown(not art)
+        b.edge(not art)
+        b.text:SetText(art and "" or letter)
+        b:ClearAllPoints()
+        if not art then
+            b:SetSize(16, 16)
+            b:SetPoint("TOPRIGHT", -6, -5)
+        elseif small then
+            b:SetSize(22, 22)
+            b:SetPoint("TOPRIGHT", -2, -2)
+        else
+            b:SetSize(28, 28)
+            b:SetPoint("TOPRIGHT", 0, 3)
+        end
+    end
+    return b
+end
+
+-- The window's back, in both looks: f.DrawBack(folded)
+local function BuildBack(f)
+    -- modern
+    local dark, edge = Fill(f, 0.07, 0.07, 0.08, 1), Border(f, 0.18)
+    -- game: the same pieces the mail window is made of
+    local rock = Tiled(f, "Interface\\FrameGeneral\\UI-Background-Rock", -6)
+    rock:SetPoint("TOPLEFT", 6, -21)
+    rock:SetPoint("BOTTOMRIGHT", -2, 2)
+    local titleBack = f:CreateTexture(nil, "BACKGROUND", nil, -5)
+    titleBack:SetPoint("TOPLEFT", 6, -3)
+    titleBack:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -2, -21)
+    titleBack:SetColorTexture(0.08, 0.07, 0.06, 1)
+    local streaks = f:CreateTexture(nil, "BORDER")
+    streaks:SetPoint("TOPLEFT", 6, -21)
+    streaks:SetPoint("TOPRIGHT", -2, -21)
+    local hasStreaks = HasAtlas("_UI-Frame-TopTileStreaks")
+    if hasStreaks then streaks:SetAtlas("_UI-Frame-TopTileStreaks", true) end
+    local metal = NineSlice(f, "ButtonFrameTemplateNoPortrait")
+    if metal then metal:SetFrameLevel(f:GetFrameLevel() + 20) end
+    f.metal = metal
+    -- folded, the metal corners don't fit: a small bar with the game's plain border
+    local bar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    bar:SetAllPoints()
+    local barFill = bar:CreateTexture(nil, "BACKGROUND")
+    barFill:SetPoint("TOPLEFT", 3, -3)
+    barFill:SetPoint("BOTTOMRIGHT", -3, 3)
+    barFill:SetColorTexture(0.09, 0.07, 0.05, 1)
+    if bar.SetBackdrop then
+        bar:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14 })
+        bar:SetBackdropBorderColor(0.7, 0.6, 0.4, 1)
+    end
+
+    f.DrawBack = function(folded)
+        local game = Game()
+        local full = game and not folded
+        dark:SetShown(not game)
+        edge(not game or (full and not metal))
+        rock:SetShown(full)
+        titleBack:SetShown(full)
+        streaks:SetShown(full and hasStreaks)
+        if metal then metal:SetShown(full) end
+        bar:SetShown(game and folded)
+    end
+end
+
+-- The sunken area behind the names and the settings
+local function BuildInset(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    local marble = Tiled(f, "Interface\\FrameGeneral\\UI-Background-Marble", -5)
+    marble:SetAllPoints()
+    local edges = NineSlice(f, "InsetFrameTemplate")
+    local flat, line = Fill(f, 0, 0, 0, 0.3), Border(f, 0.1)
+    Skin(function(game)
+        marble:SetShown(game)
+        flat:SetShown(not game)
+        line(not game)
+        if edges then edges:SetShown(game) end
+    end)
+    return f
+end
+ns.CornerButton, ns.BuildBack, ns.BuildInset = CornerButton, BuildBack, BuildInset
+
+local function BuildList(inset)
+    local f = CreateFrame("Frame", nil, inset)
+    f:SetAllPoints()
+    for i = 1, ROWS do rowFrames[i] = MakeRow(f, i) end
+    panel.empty = Text(f)
+    panel.empty:SetWidth(WIDTH - LEFT - RIGHT - 20)
+    panel.empty:SetWordWrap(true)
+    panel.empty:SetTextColor(0.6, 0.6, 0.6)
+    return f
+end
+
+local function BuildSettings(inset)
+    local f = CreateFrame("Frame", nil, inset)
+    f:SetAllPoints()
+    local y = -10
+    local function Header(text)
+        local t = Text(f)
+        t:SetPoint("TOPLEFT", 10, y)
+        t:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        t:SetText(text)
+        y = y - 18
+    end
+    local function Choices(setting, list, after)
+        local made = {}
+        for i, c in ipairs(list) do
+            local b = CheckButton(f, c.label, function()
+                ns.db[setting] = c.key
+                if after then after() end
+                ns.RefreshPanel()
+            end)
+            b:SetPoint("TOPLEFT", 10, y)
+            b:SetPoint("TOPRIGHT", -6, y)
+            b.key = c.key
+            made[i] = b
+            y = y - 24
+        end
+        y = y - 10
+        return made
+    end
+    Header("Look")
+    panel.skins = Choices("skin", ns.SKINS, function() ns.ApplySkin() end)
+    local function Wide(label, onClick)
+        local b = Button(f, label, onClick)
+        b:SetPoint("TOPLEFT", 10, y)
+        b:SetPoint("TOPRIGHT", -10, y)
+        y = y - 25
+        return b
+    end
+    panel.clicks = {}
+    for _, c in ipairs({ { "item", "All of one item" }, { "kind", "All of its category" } }) do
+        Header(c[2])
+        local b = Wide("", function()
+            ns.NextClick(c[1])
+            ns.RefreshPanel()
+        end)
+        Tip(b, c[2], "Right-click an item in your bags with this key held. Click here to choose another key.")
+        panel.clicks[c[1]] = b
+        y = y - 8
+    end
+    panel.warn = CheckButton(f, "Warn about new names", function()
+        ns.db.warn = not ns.db.warn
+        ns.RefreshGuard()
+        ns.RefreshPanel()
+    end)
+    panel.warn:SetPoint("TOPLEFT", 10, y)
+    panel.warn:SetPoint("TOPRIGHT", -6, y)
+    Tip(panel.warn, "Warn about new names",
+        "The first time you send to a name, Send has to be pressed twice. Your characters, favorites and guild are never new.")
+    y = y - 27
+    panel.neverButton = Wide("", function()
+        page, offset = "never", 0
+        ns.RefreshPanel()
+    end)
+    Wide("Move back beside the mail", function()
+        ns.db.pos = nil
+        ns.PlacePanel()
+    end)
+    return f
+end
+
+local function Build()
+    panel = CreateFrame("Frame", "PostmannPanel", UIParent)
+    ns.panel = panel
+    panel:Hide()
+    panel:SetSize(WIDTH, HEIGHT)
+    panel:SetFrameStrata("MEDIUM")
+    panel:SetToplevel(true)
+    panel:SetClampedToScreen(true)
+    panel:EnableMouse(true)
+    panel:EnableMouseWheel(true)
+    panel:SetMovable(true)
+    panel:RegisterForDrag("LeftButton")
+    panel:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    panel:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        -- saved in our own settings, not by the game
+        self:SetUserPlaced(false)
+        ns.db.pos = { x = self:GetLeft(), y = self:GetTop() }
+        ns.PlacePanel()
+    end)
+    panel:SetScript("OnMouseWheel", function(_, delta)
+        offset = offset - delta * 2
+        ns.RefreshPanel()
+    end)
+    BuildBack(panel)
+
+    -- above the metal border
+    local top = CreateFrame("Frame", nil, panel)
+    top:SetAllPoints()
+    top:SetFrameLevel(panel:GetFrameLevel() + 30)
+    local title = Text(top, "CENTER")
+    title:SetText("Postmann")
+    panel.DrawTitle = function(folded)
+        local game = Game()
+        title:SetFontObject(GameFontNormal)
+        title:ClearAllPoints()
+        if game and not folded then
+            title:SetPoint("TOP", panel, "TOP", -4, -6)
+        else
+            title:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, -7)
+        end
+    end
+    panel.fold = CornerButton(panel, function()
+        ns.db.collapsed = not ns.db.collapsed or nil
+        ns.RefreshPanel()
+    end)
+    panel.fold:SetFrameLevel(panel:GetFrameLevel() + 40)
+
+    local body = CreateFrame("Frame", nil, panel)
+    panel.body = body
+    body:SetAllPoints()
+    local inset = BuildInset(body)
+    inset:SetPoint("TOPLEFT", LEFT - 2, -HEAD)
+    inset:SetPoint("BOTTOMRIGHT", -RIGHT + 2, FOOT)
+    panel.list = BuildList(inset)
+    panel.settings = BuildSettings(inset)
+
+    panel.keep = CheckButton(body, "Keep the recipient", function()
+        ns.db.keep = not ns.db.keep
+        ns.RefreshPanel()
+    end)
+    panel.keep:SetPoint("BOTTOMLEFT", LEFT, 60)
+    panel.keep:SetPoint("BOTTOMRIGHT", -RIGHT, 60)
+    Tip(panel.keep, "Keep the recipient", "The name stays after you send, and comes back the next time you open Send Mail.")
+
+    local half = (WIDTH - LEFT - RIGHT) / 2
+    panel.add = Button(body, "Add favorite", function()
+        if page == "groups" then return ns.ToggleGroups() end
+        local name = ns.Recipient()
+        if not name then return ns.Print("write a name in the To field first.") end
+        if not ns.IsFavorite(name) then ns.ToggleFavorite(name) end
+        offset, page = 0, "list"
+        ns.RefreshPanel()
+    end)
+    panel.add:SetWidth(half - 1)
+    panel.add:SetPoint("BOTTOMLEFT", LEFT, 10)
+    panel.add:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(page == "groups" and "Edit groups" or "Add favorite", 1, 1, 1)
+        GameTooltip:AddLine(page == "groups" and "Make, name and change your groups, and import or export them."
+            or "Adds the name in the To field to your favorites.", nil, nil, nil, true)
+        GameTooltip:Show()
+    end)
+    panel.add:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    panel.options = Button(body, "Settings", function()
+        page = page == "list" and "settings" or page == "never" and "settings" or "list"
+        offset = 0
+        ns.RefreshPanel()
+    end)
+    panel.options:SetWidth(half - 1)
+    panel.options:SetPoint("BOTTOMRIGHT", -RIGHT, 10)
+
+    panel.fill = Button(body, "Fill mail", function() ns.Fill() end)
+    panel.fill:SetWidth(half - 1)
+    panel.fill:SetPoint("BOTTOMLEFT", LEFT, 35)
+    Tip(panel.fill, "Fill mail", "Adds everything in your bags that is in the groups ticked for the name in the To field.")
+
+    panel.groups = Button(body, "Groups", function()
+        page = page == "groups" and "list" or "groups"
+        offset = 0
+        ns.RefreshPanel()
+    end)
+    panel.groups:SetWidth(half - 1)
+    panel.groups:SetPoint("BOTTOMRIGHT", -RIGHT, 35)
+    Tip(panel.groups, "Groups", "Choose which of your groups go to the name in the To field.")
+    ns.PlacePanel()
+end
+
+function ns.ApplySkin()
+    for _, f in ipairs(skinned) do f(Game()) end
+    ns.PlacePanel()
+    ns.RefreshPanel()
+end
+
+local function PageRows(to, found)
+    if page == "groups" then
+        local rows = { { header = to and "Groups for " .. to or "Groups" } }
+        for _, g in ipairs(ns.Groups()) do
+            rows[#rows + 1] = {
+                text = ("%s (%d)"):format(g.name, ns.GroupSize(g)),
+                ticked = ns.IsTicked(to, g.id),
+                count = ns.GroupStacks(g, found),
+                toggle = function() ns.Tick(ns.Recipient(), g.id) end,
+            }
+        end
+        return rows, #rows == 1 and "No groups yet. Press Edit groups to make one."
+            or "Tick the groups you want. Fill mail adds everything in them. The ticks are remembered for each name. The green number is how many stacks you have."
+    elseif page == "never" then
+        return ns.NeverRows(), ("%s on an item in your bags puts it here or takes it off. Postmann never adds these to a mail.")
+            :format(ns.ClickFor("never").label)
+    end
+    local rows = ns.Rows()
+    return rows, #rows == 0 and "No names yet. Write a name in the To field and press Add favorite, or send a mail." or nil
+end
+
+local function RefreshList()
+    local to = ns.Recipient()
+    local found = ns.BagItems()
+    local rows, help = PageRows(to, found)
+    offset = math.max(0, math.min(offset, #rows - ROWS))
+    for i, f in ipairs(rowFrames) do
+        local row = rows[i + offset]
+        f.row = row
+        f:SetShown(row ~= nil)
+        if row then
+            local isName = row.name ~= nil
+            f.text:SetText(row.header or row.name or row.text)
+            f.text:SetPoint("LEFT", row.toggle and 26 or 5, 0)
+            f.box:SetShown(row.toggle ~= nil)
+            f.tick:SetShown(row.ticked == true)
+            -- green: stacks in the bags for this group, or waiting for this name
+            local n = row.count or (isName and ns.NameStacks(row.name, found)) or 0
+            f.count:SetText(n > 0 and n or "")
+            f.count:ClearAllPoints()
+            f.count:SetPoint("RIGHT", isName and -22 or -5, 0)
+            f.text:SetPoint("RIGHT", n > 0 and (isName and -44 or -26) or -22, 0)
+            f.star:SetShown(isName)
+            f.ShowHover(not row.header)
+            f.ShowChosen(isName and ns.Same(row.name, to))
+            local color = row.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[row.class]
+            if row.header then
+                f.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+            elseif color then
+                f.text:SetTextColor(color.r, color.g, color.b)
+            else
+                f.text:SetTextColor(1, 1, 1)
+            end
+            if isName then SetStar(f.star, ns.IsFavorite(row.name)) end
+        end
+    end
+    -- the help stands under the rows, when there is room for it
+    local room = #rows <= ROWS - 5
+    panel.empty:SetShown(help ~= nil and room)
+    if help and room then
+        panel.empty:ClearAllPoints()
+        panel.empty:SetPoint("TOPLEFT", 10, -12 - #rows * ROW)
+        panel.empty:SetText(help)
+    end
+end
+
+function ns.RefreshPanel()
+    if not (panel and panel:IsShown()) then return end
+    local folded = ns.db.collapsed and true or false
+    panel:SetHeight(folded and FOLDED or HEIGHT)
+    panel.DrawBack(folded)
+    panel.DrawTitle(folded)
+    panel.fold.Draw(folded and "RedButton-Expand" or "RedButton-MiniCondense", folded and "+" or "-", folded)
+    panel.body:SetShown(not folded)
+    if folded then return end
+
+    panel.list:SetShown(page ~= "settings")
+    panel.settings:SetShown(page == "settings")
+    panel.options.text:SetText(page == "list" and "Settings" or "Back")
+    panel.add.text:SetText(page == "groups" and "Edit groups" or "Add favorite")
+    panel.keep.Check(ns.db.keep)
+    for _, b in ipairs(panel.skins) do b.Check(b.key == (Game() and "game" or "modern")) end
+    for action, b in pairs(panel.clicks) do b.text:SetText(ns.ClickFor(action).label) end
+    panel.warn.Check(ns.db.warn)
+    local never = 0
+    for _ in pairs(ns.db.never) do never = never + 1 end
+    panel.neverButton.text:SetText(("Never mail (%d)"):format(never))
+    if page ~= "settings" then RefreshList() end
+end
+
+function ns.ShowPanel(show)
+    if not show then
+        page = "list"
+        if panel then panel:Hide() end
+        return
+    end
+    if not panel then Build() end
+    panel:Show()
+    ns.RefreshPanel()
+end

@@ -1,0 +1,404 @@
+-- Postmann - Groups.lua
+-- Named groups of items, which of them are ticked for whom, and import and export by item ID.
+-- A group: { id =, name =, items = { [itemID] = name or true } }
+
+local ADDON, ns = ...
+
+---------------------------------------------------------------------------
+-- Groups
+---------------------------------------------------------------------------
+function ns.Groups()
+    table.sort(ns.db.groups, function(a, b)
+        local x, y = ns.Key(a.name) or "", ns.Key(b.name) or ""
+        if x ~= y then return x < y end
+        return a.id < b.id
+    end)
+    return ns.db.groups
+end
+
+function ns.Group(id)
+    for _, g in ipairs(ns.db.groups) do
+        if g.id == id then return g end
+    end
+end
+
+local function FreeName(name)
+    local n, try = 1, name
+    local function Taken(s)
+        for _, g in ipairs(ns.db.groups) do
+            if ns.Same(g.name, s) then return true end
+        end
+    end
+    while Taken(try) do
+        n = n + 1
+        try = name .. " " .. n
+    end
+    return try
+end
+
+function ns.NewGroup(name)
+    local top = 0
+    for _, g in ipairs(ns.db.groups) do top = math.max(top, g.id) end
+    local g = { id = top + 1, name = FreeName(ns.Clean(name) or "New group"), items = {} }
+    table.insert(ns.db.groups, g)
+    return g
+end
+
+function ns.RenameGroup(g, name)
+    name = ns.Clean(name)
+    if name then g.name = name end
+end
+
+function ns.DeleteGroup(id)
+    for i, g in ipairs(ns.db.groups) do
+        if g.id == id then
+            table.remove(ns.db.groups, i)
+            break
+        end
+    end
+    -- a new group can get the same number: it must not be ticked already
+    for key, ticked in pairs(ns.db.active) do
+        ticked[id] = nil
+        if next(ticked) == nil then ns.db.active[key] = nil end
+    end
+end
+
+function ns.GroupSize(g)
+    local n = 0
+    for _ in pairs(g.items) do n = n + 1 end
+    return n
+end
+
+function ns.ItemName(itemID, saved)
+    local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
+    if name and name ~= "" then return name, true end
+    if type(saved) == "string" then return saved, true end
+    return "Item " .. itemID, false
+end
+
+-- The lines of a group, by name; with a search text only those that match
+function ns.GroupLines(g, search)
+    search = ns.Key(search)
+    local lines = {}
+    for itemID, saved in pairs(g.items) do
+        local name, known = ns.ItemName(itemID, saved)
+        -- remembered, so the list is in order at once the next time
+        if known then g.items[itemID] = name end
+        if not search or (ns.Key(name) or ""):find(search, 1, true) or tostring(itemID) == search then
+            lines[#lines + 1] = { item = itemID, text = name, known = known }
+        end
+    end
+    table.sort(lines, function(a, b)
+        if a.known ~= b.known then return a.known end
+        if a.text ~= b.text then return a.text < b.text end
+        return a.item < b.item
+    end)
+    return lines
+end
+
+-- Returns true when it was new
+function ns.AddToGroup(g, itemID, link)
+    if g.items[itemID] then return false end
+    g.items[itemID] = link and link:match("%[(.-)%]") or true
+    return true
+end
+
+function ns.RemoveFromGroup(g, itemID) g.items[itemID] = nil end
+
+function ns.MoveItem(from, to, itemID, copy)
+    if not from or not to or from == to or not from.items[itemID] then return false end
+    to.items[itemID] = to.items[itemID] or from.items[itemID]
+    if not copy then from.items[itemID] = nil end
+    return true
+end
+
+-- Every item of a category: the game's list, and what is in your bags. Returns how many were new.
+function ns.AddKind(g, kind)
+    local n = 0
+    for _, id in ipairs(ns.KIND_ITEMS[kind] or {}) do
+        if ns.AddToGroup(g, id) then n = n + 1 end
+    end
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID and ns.KindOf(info.itemID) == kind and ns.AddToGroup(g, info.itemID) then n = n + 1 end
+        end
+    end
+    return n
+end
+
+-- The names of the other groups an item is in
+function ns.AlsoIn(itemID, g)
+    local names = {}
+    for _, other in ipairs(ns.Groups()) do
+        if other ~= g and other.items[itemID] then names[#names + 1] = other.name end
+    end
+    return names
+end
+
+---------------------------------------------------------------------------
+-- What is in the bags: { [itemID] = { stacks =, total = } }, only what can be mailed and isn't in the mail yet
+---------------------------------------------------------------------------
+function ns.BagItems()
+    local found = {}
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            local id = info and info.itemID
+            if id and not info.isBound and not info.isLocked and not ns.IsNever(id) then
+                local e = found[id] or { stacks = 0, total = 0 }
+                e.stacks, e.total = e.stacks + 1, e.total + (info.stackCount or 1)
+                found[id] = e
+            end
+        end
+    end
+    return found
+end
+
+-- Stacks of a group in the bags
+function ns.GroupStacks(g, found)
+    local n = 0
+    for id, e in pairs(found) do
+        if g.items[id] then n = n + e.stacks end
+    end
+    return n
+end
+
+-- Stacks waiting for a recipient: in any of the groups ticked for that name, each counted once
+function ns.NameStacks(name, found)
+    local ticked = ns.db.active[ns.Key(name) or ""]
+    if not ticked then return 0 end
+    local n = 0
+    for id, e in pairs(found) do
+        for _, g in ipairs(ns.db.groups) do
+            if ticked[g.id] and g.items[id] then
+                n = n + e.stacks
+                break
+            end
+        end
+    end
+    return n
+end
+
+---------------------------------------------------------------------------
+-- Undo. Every change to groups goes through ns.Change(label, f); f returns false when nothing changed.
+---------------------------------------------------------------------------
+local MAX_UNDO = 20
+local undo = {}
+
+local function Copy(t)
+    if type(t) ~= "table" then return t end
+    local c = {}
+    for k, v in pairs(t) do c[k] = Copy(v) end
+    return c
+end
+
+function ns.Change(label, f)
+    undo[#undo + 1] = { label = label, groups = Copy(ns.db.groups), active = Copy(ns.db.active) }
+    local result = f()
+    if result == false or result == nil then
+        table.remove(undo)
+    elseif #undo > MAX_UNDO then
+        table.remove(undo, 1)
+    end
+    return result
+end
+
+function ns.CanUndo() return undo[#undo] and undo[#undo].label end
+
+function ns.Undo()
+    local u = table.remove(undo)
+    if not u then return nil end
+    -- names and ticks are not steps of their own: those set since then are kept
+    local now, names = {}, {}
+    for _, g in ipairs(ns.db.groups) do now[g.id], names[g.id] = true, g.name end
+    local back = {}
+    for _, g in ipairs(u.groups) do
+        back[g.id] = true
+        g.name = names[g.id] or g.name
+    end
+    for key, ticked in pairs(ns.db.active) do
+        for id in pairs(ticked) do
+            if not back[id] then ticked[id] = nil end
+        end
+        if next(ticked) == nil then ns.db.active[key] = nil end
+    end
+    for key, ticked in pairs(u.active) do
+        for id in pairs(ticked) do
+            if back[id] and not now[id] then
+                ns.db.active[key] = ns.db.active[key] or {}
+                ns.db.active[key][id] = true
+            end
+        end
+    end
+    ns.db.groups = u.groups
+    return u.label
+end
+
+---------------------------------------------------------------------------
+-- Ticks, remembered for each recipient
+---------------------------------------------------------------------------
+local function TickKey(name) return ns.Key(name) or "" end
+
+function ns.IsTicked(name, id)
+    local ticked = ns.db.active[TickKey(name)]
+    return ticked ~= nil and ticked[id] == true
+end
+
+function ns.Tick(name, id)
+    local key = TickKey(name)
+    local ticked = ns.db.active[key] or {}
+    ticked[id] = not ticked[id] or nil
+    ns.db.active[key] = next(ticked) ~= nil and ticked or nil
+end
+
+-- The Fill mail button
+function ns.Fill()
+    local name = ns.Recipient()
+    local list = {}
+    for _, g in ipairs(ns.Groups()) do
+        if ns.IsTicked(name, g.id) then list[#list + 1] = { group = g, label = g.name } end
+    end
+    if #list == 0 then
+        return ns.Print(("no groups are ticked%s. Press Groups."):format(name and " for " .. name or ""))
+    end
+    ns.Attach(list, #list == 1 and list[1].label or "the ticked groups")
+end
+
+function ns.InGroup(g, itemID) return g.items[itemID] ~= nil end
+
+---------------------------------------------------------------------------
+-- Import and export
+---------------------------------------------------------------------------
+-- Reads item IDs out of any text: plain numbers, Wowhead links (item=2589), item links and TSM's i:2589.
+-- Our own export also has the name ("# Leather").
+-- Returns { name =, items = { [id] = true }, found =, unknown = }
+function ns.ReadItems(text)
+    local r = { items = {}, found = 0, unknown = 0 }
+    text = "\n" .. (text or ""):gsub("\r", "\n")
+    text = text:gsub("\n%s*#([^\n]*)", function(name)
+        r.name = r.name or ns.Clean(name)
+        return "\n"
+    end)
+    local seen = {}
+    local function Take(digits)
+        local id = tonumber(digits)
+        if not id or seen[id] then return end
+        seen[id] = true
+        if id > 0 and id < 2147483648 and C_Item.GetItemInfoInstant(id) then
+            r.items[id] = true
+            r.found = r.found + 1
+        else
+            r.unknown = r.unknown + 1
+        end
+    end
+    -- in links there are other numbers too, so only those after "item" count then
+    local linked
+    for digits in text:gmatch("item[=:](%d+)") do
+        linked = true
+        Take(digits)
+    end
+    for digits in text:gmatch("%f[%w]i:(%d+)") do
+        linked = true
+        Take(digits)
+    end
+    if not linked then
+        for digits in text:gmatch("%f[%w](%d+)%f[%W]") do Take(digits) end
+    end
+    return r
+end
+
+-- Returns how many were new
+function ns.ImportInto(g, r)
+    local n = 0
+    for id in pairs(r.items) do
+        if not g.items[id] then
+            g.items[id] = true
+            n = n + 1
+        end
+    end
+    return n
+end
+
+function ns.ExportGroup(g)
+    local items = {}
+    for id in pairs(g.items) do items[#items + 1] = id end
+    table.sort(items)
+    return "# " .. g.name .. "\n" .. table.concat(items, ", ")
+end
+
+---------------------------------------------------------------------------
+-- Up to 0.3 there were rules, and in 0.4 groups held categories. Both become lists of items.
+---------------------------------------------------------------------------
+-- Groups without a number or name would stop NewGroup
+function ns.RepairGroupsBefore()
+    for k, g in pairs(ns.db.groups) do
+        if type(g) ~= "table" then
+            ns.db.groups[k] = nil
+        else
+            g.id, g.name = tonumber(g.id) or 0, ns.Clean(g.name) or "Group"
+        end
+    end
+    local list = {}
+    for _, g in pairs(ns.db.groups) do list[#list + 1] = g end
+    ns.db.groups = list
+end
+
+function ns.MoveRules()
+    local rules = ns.db.rules
+    ns.db.rules = nil
+    ns.RepairGroupsBefore()
+    for key, rule in pairs(type(rules) == "table" and rules or {}) do
+        local items, kinds = rule.items or {}, rule.kinds or {}
+        local kind, label = next(kinds)
+        local name = key
+        if next(items) == nil and kind and next(kinds, kind) == nil then name = label end
+        local g = ns.NewGroup(name)
+        g.items, g.kinds = items, kinds
+        ns.Tick(key, g.id)
+    end
+    for _, g in ipairs(ns.db.groups) do
+        if type(g) == "table" and type(g.items) == "table" and type(g.kinds) == "table" then
+            for k in pairs(g.kinds) do
+                for _, id in ipairs(ns.KIND_ITEMS[k] or {}) do ns.AddToGroup(g, id) end
+            end
+            g.kinds = nil
+        end
+    end
+end
+
+-- Saved data can be damaged or edited by hand: keep what makes sense
+function ns.RepairGroups()
+    local good, used = {}, {}
+    for _, g in pairs(ns.db.groups) do
+        if type(g) == "table" then
+            local items = {}
+            for id, name in pairs(type(g.items) == "table" and g.items or {}) do
+                id = tonumber(id)
+                if id and id > 0 and id == math.floor(id) then items[id] = type(name) == "string" and name or true end
+            end
+            local id = tonumber(g.id)
+            good[#good + 1] = { id = id and not used[id] and id or nil, name = ns.Clean(g.name) or "Group", items = items }
+            if good[#good].id then used[id] = true end
+        end
+    end
+    for _, g in ipairs(good) do
+        if not g.id then
+            local id = 1
+            while used[id] do id = id + 1 end
+            g.id, used[id] = id, true
+        end
+    end
+    ns.db.groups = good
+    local active = {}
+    for key, ticked in pairs(ns.db.active) do
+        if type(key) == "string" and type(ticked) == "table" then
+            local t = {}
+            for id, on in pairs(ticked) do
+                if on and used[id] then t[id] = true end
+            end
+            if next(t) ~= nil then active[key] = t end
+        end
+    end
+    ns.db.active = active
+end
