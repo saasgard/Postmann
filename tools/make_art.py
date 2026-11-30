@@ -164,6 +164,9 @@ def main():
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
     mark = icon()
     mark.resize((128, 128), Image.LANCZOS).save(os.path.join(ROOT, "Media", "Icon.tga"))   # 32-bit, uncompressed
+    # the letter alone, for the tab on the mail window
+    alone = envelope().rotate(7, Image.BICUBIC, center=(512, 530)).crop((92, 110, 932, 950))
+    alone.resize((128, 128), Image.LANCZOS).save(os.path.join(ROOT, "Media", "Letter.tga"))
     mark.resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, "art", "icon_512.png"))
     mark.resize((400, 400), Image.LANCZOS).save(os.path.join(ROOT, "art", "curseforge_400.png"))
     logo(mark).save(os.path.join(ROOT, "art", "logo.png"))

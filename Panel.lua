@@ -9,7 +9,8 @@ local ADDON, ns = ...
 
 local WIDTH, HEIGHT, ROW, ROWS = 224, 424, 20, 13
 local LEFT, RIGHT = 12, 10            -- from the panel's sides to the content
-local HEAD, FOOT, FOLDED = 30, 113, 26
+local HEAD, FOOT = 30, 113
+local TAB_W, TAB_H, TUCK = 45, 60, 8   -- folded: a side tab, partly behind the mail window
 local GOLD = { 1, 0.82, 0 }
 
 ns.SKINS = {
@@ -425,7 +426,10 @@ function ns.PlacePanel()
     if not panel then return end
     panel:ClearAllPoints()
     local p = ns.db.pos
-    if p then
+    if ns.db.collapsed then
+        -- a tab against the side of the mail window, wherever the list is when it is open
+        panel:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", -TUCK, -30)
+    elseif p then
         panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
     else
         panel:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", Game() and 4 or 6, 0)
@@ -445,7 +449,7 @@ local function CornerButton(f, onClick)
     b.text = Text(b, "CENTER")
     b.text:SetPoint("CENTER")
     b:SetScript("OnClick", onClick)
-    b.Draw = function(atlas, letter, small)
+    b.Draw = function(atlas, letter)
         local art = Game() and HasAtlas(atlas) and HasAtlas("RedButton-Highlight")
         if art then
             b.art:SetAtlas(atlas)
@@ -461,9 +465,6 @@ local function CornerButton(f, onClick)
         if not art then
             b:SetSize(16, 16)
             b:SetPoint("TOPRIGHT", -6, -5)
-        elseif small then
-            b:SetSize(22, 22)
-            b:SetPoint("TOPRIGHT", -2, -2)
         else
             b:SetSize(28, 28)
             b:SetPoint("TOPRIGHT", 0, 3)
@@ -492,7 +493,7 @@ local function BuildBack(f)
     local metal = NineSlice(f, "ButtonFrameTemplateNoPortrait")
     if metal then metal:SetFrameLevel(f:GetFrameLevel() + 20) end
     f.metal = metal
-    -- folded, the metal corners don't fit: a small bar with the game's plain border
+    -- without the game's side tab, a folded panel gets its plain border
     local bar = CreateFrame("Frame", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
     bar:SetAllPoints()
     local barFill = bar:CreateTexture(nil, "BACKGROUND")
@@ -507,13 +508,14 @@ local function BuildBack(f)
     f.DrawBack = function(folded)
         local game = Game()
         local full = game and not folded
+        local sideTab = folded and f.tabArt ~= nil
         dark:SetShown(not game)
         edge(not game or (full and not metal))
         rock:SetShown(full)
         titleBack:SetShown(full)
         streaks:SetShown(full and hasStreaks)
         if metal then metal:SetShown(full) end
-        bar:SetShown(game and folded)
+        bar:SetShown(game and folded and not sideTab)
     end
 end
 
@@ -557,9 +559,12 @@ local function Build()
     panel:EnableMouseWheel(true)
     panel:SetMovable(true)
     panel:RegisterForDrag("LeftButton")
-    panel:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    panel:SetScript("OnDragStart", function(self)
+        if not ns.db.collapsed then self:StartMoving() end
+    end)
     panel:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
+        if ns.db.collapsed then return end
         -- saved in our own settings, not by the game
         self:SetUserPlaced(false)
         ns.db.pos = { x = self:GetLeft(), y = self:GetTop() }
@@ -581,16 +586,49 @@ local function Build()
         local game = Game()
         title:SetFontObject(GameFontNormal)
         title:ClearAllPoints()
-        if game and not folded then
+        title:SetShown(not folded)
+        if game then
             title:SetPoint("TOP", panel, "TOP", -4, -6)
         else
             title:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, -7)
         end
     end
-    panel.fold = CornerButton(panel, function()
+    local function Fold()
         ns.db.collapsed = not ns.db.collapsed or nil
+        GameTooltip:Hide()
+        ns.PlacePanel()
         ns.RefreshPanel()
+    end
+    panel.fold = CornerButton(panel, Fold)
+    -- folded, the whole panel is this
+    local tab = CreateFrame("Button", nil, panel)
+    panel.tab = tab
+    tab:SetAllPoints()
+    tab:SetFrameLevel(panel:GetFrameLevel() + 40)
+    -- the game's own art for tabs on the side of a window
+    local hover = tab:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    if HasAtlas("common-sidetab") and HasAtlas("common-sidetab-hover") then
+        panel.tabArt = tab:CreateTexture(nil, "BACKGROUND")
+        panel.tabArt:SetAllPoints()
+        panel.tabArt:SetAtlas("common-sidetab")
+        hover:SetAtlas("common-sidetab-hover")
+    end
+    local shine = Fill(tab, 1, 1, 1, 0.08, "HIGHLIGHT")
+    local icon = tab:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture("Interface\\AddOns\\Postmann\\Media\\Letter")
+    icon:SetSize(26, 26)
+    Skin(function(game)
+        local art = game and panel.tabArt ~= nil
+        if panel.tabArt then panel.tabArt:SetShown(art) end
+        hover:SetShown(art)
+        shine:SetShown(not art)
+        icon:ClearAllPoints()
+        -- in the middle of what is seen; the game's art has some empty space on the right
+        icon:SetPoint("CENTER", art and 0.75 or TUCK / 2, 0)
     end)
+    tab:SetScript("OnClick", Fold)
+    Tip(tab, "Postmann", "Click to open the list.")
     panel.fold:SetFrameLevel(panel:GetFrameLevel() + 40)
 
     local body = CreateFrame("Frame", nil, panel)
@@ -728,10 +766,15 @@ end
 function ns.RefreshPanel()
     if not (panel and panel:IsShown()) then return end
     local folded = ns.db.collapsed and true or false
-    panel:SetHeight(folded and FOLDED or HEIGHT)
+    local art = folded and Game() and panel.tabArt
+    panel:SetSize(folded and TAB_W or WIDTH, folded and (art and TAB_H or 44) or HEIGHT)
+    -- behind the mail window, so the edge of the tab is hidden by it
+    panel:SetFrameStrata(folded and "LOW" or "MEDIUM")
     panel.DrawBack(folded)
     panel.DrawTitle(folded)
-    panel.fold.Draw(folded and "RedButton-Expand" or "RedButton-MiniCondense", folded and "+" or "-", folded)
+    panel.fold:SetShown(not folded)
+    panel.tab:SetShown(folded)
+    panel.fold.Draw("RedButton-MiniCondense", "-")
     panel.body:SetShown(not folded)
     if folded then return end
 

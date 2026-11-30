@@ -1,3 +1,7 @@
+# Postmann 1.1.1
+
+- Minimized, the list is a tab on the side of the mail window instead of a bar. Click it to open the list again.
+
 # Postmann 1.1.0
 
 - Subgroups: put groups under another group, for example Leather and Crafted under Leatherworking. Press New sub, or drag a group onto another one. Ticking a group ticks its subgroups too, and you can tick them one by one.
