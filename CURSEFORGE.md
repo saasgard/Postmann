@@ -40,8 +40,7 @@ The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Exp
 - After you drop an item from your bags on a group, it stays in your hand and you put it back yourself. If an addon does that for you, the game can block your action bars in combat.
 - Your own characters show up in the list after you have logged in on them once with Postmann.
 - It looks like the game's own mail window. A flat modern look is in Settings.
-- Postmann is made for mouse and keyboard. It has no gamepad support.
-- If another addon uses Alt + right-click in your bags, you can change the keys in Settings. OneForAll's junk list uses it when Sell junk is turned on.
+- If another addon uses Alt + right-click in your bags, you can change the keys in Settings.
 
 ## Commands
 
