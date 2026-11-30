@@ -17,6 +17,15 @@ local DEFAULTS = { keep = true, warn = true, skin = "game", clickItem = "alt", c
 
 function ns.Print(msg) print("|cffffd100Postmann:|r " .. msg) end
 
+-- Esc closes the frame with this name, together with the game's own windows
+function ns.CloseOnEsc(name)
+    if type(UISpecialFrames) ~= "table" then return end
+    for _, n in ipairs(UISpecialFrames) do
+        if n == name then return end
+    end
+    table.insert(UISpecialFrames, name)
+end
+
 function ns.IsSecret(v) return issecretvalue ~= nil and issecretvalue(v) and true or false end
 
 ---------------------------------------------------------------------------
@@ -298,7 +307,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
     end
 end)
 
-SLASH_POSTMANN1 = "/postmann"
+SLASH_POSTMANN1, SLASH_POSTMANN2 = "/pm", "/postmann"
 SlashCmdList.POSTMANN = function(msg)
     if ns.Key(msg) == "reset" then
         ns.db.pos, ns.db.collapsed = nil, nil
@@ -307,7 +316,9 @@ SlashCmdList.POSTMANN = function(msg)
         ns.Print("the list is back beside the mail window.")
     elseif ns.Key(msg) == "groups" then
         ns.ToggleGroups()
+    elseif ns.Clean(msg) and ns.Key(msg) ~= "settings" then
+        ns.Print("/pm opens the settings, /pm groups opens your groups, /pm reset moves the list back beside the mail window.")
     else
-        ns.Print("open a mailbox and the Send Mail tab to see the list. /postmann groups opens your groups, /postmann reset moves it back beside the mail window.")
+        ns.ToggleSettings()
     end
 end

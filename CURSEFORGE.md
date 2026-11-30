@@ -22,6 +22,8 @@ A mail holds 12 stacks. If you have more, press Send and the next 12 are added f
 
 Make your own groups of items and tick which ones go to whom. Choose your tailor, press Fill mail, and everything in the groups ticked for that character is added. A green number shows how many stacks you have waiting for each name.
 
+A group can have subgroups, like Leather and Crafted under Leatherworking. Tick the whole group or only some of them.
+
 In the groups window you can drag items in from your bags, move or copy them between groups, search, and undo mistakes. You can paste a list of item IDs or Wowhead item links to make a group, and export a group as text to give to someone else.
 
 ## Opening mail
@@ -39,8 +41,9 @@ The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Exp
 
 ## Commands
 
-- `/postmann groups` opens the groups window
-- `/postmann reset` moves the list back beside the mail window
+- `/pm` opens the settings
+- `/pm groups` opens the groups window
+- `/pm reset` moves the list back beside the mail window
 
 ## Feedback
 

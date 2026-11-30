@@ -3,8 +3,8 @@
 
 local ADDON, ns = ...
 
-local WIDTH, HEIGHT, ROW = 500, 440, 20
-local LEFT_W, LEFT_ROWS, RIGHT_ROWS = 170, 16, 13
+local WIDTH, HEIGHT, ROW = 540, 440, 20
+local LEFT_W, LEFT_ROWS, RIGHT_ROWS = 204, 16, 13
 local PAD, HEAD = 14, 32
 
 local win
@@ -37,7 +37,7 @@ function ns.BagClickToGroup(what, itemID, link)
             local added = ns.AddKind(g, kind)
             return added > 0 and added
         end) or 0
-        ns.Print(("%d %s of %s added to %s."):format(n, n == 1 and "item" or "items", ns.KindName(kind), g.name))
+        ns.Print(("%d %s of %s added to %s."):format(n, n == 1 and "item" or "items", ns.KindName(kind), ns.GroupPath(g)))
     else
         ns.Change("adding an item", function() return ns.AddToGroup(g, itemID, link) end)
     end
@@ -67,9 +67,9 @@ local function TakeHeld(g)
     end
     local name = link or ns.ItemName(itemID)
     if ns.Change("adding an item", function() return ns.AddToGroup(g, itemID, link) end) then
-        ns.Print(("%s added to %s."):format(name, g.name))
+        ns.Print(("%s added to %s."):format(name, ns.GroupPath(g)))
     else
-        ns.Print(("%s is already in %s."):format(name, g.name))
+        ns.Print(("%s is already in %s."):format(name, ns.GroupPath(g)))
     end
     mode = "items"
     Refresh()
@@ -80,7 +80,9 @@ end
 -- and not with the game's drag scripts, which a player reported don't work with Ctrl held.
 local START = 5                   -- pixels the mouse has to move before it is a drag
 local ghost
-local press                       -- { line =, from = group, x =, y = }: the button went down on a line
+local press                       -- { line =, from = group, x =, y = }: the button went down on a line,
+                                  -- or { group =, x =, y = } on a group
+local listBack                    -- the area the groups are listed in
 local drag                        -- the same, once it has moved
 
 local function CopyHeld() return (IsControlKeyDown() or IsShiftKeyDown()) and true or false end
@@ -94,10 +96,15 @@ end
 local function DragStart()
     drag = press
     GameTooltip:Hide()
+    ghost.text:Show()
+    if drag.group then
+        ghost.icon:Hide()
+        drag.text = drag.group.name
+        return
+    end
     local icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(drag.line.item)
     if icon then ghost.icon:SetTexture(icon) end
     ghost.icon:SetShown(icon ~= nil)
-    ghost.text:Show()
     -- a selected line takes the whole selection with it
     drag.items = {}
     if picked[drag.line.item] then
@@ -108,14 +115,32 @@ local function DragStart()
     drag.text = #drag.items == 1 and drag.line.text or #drag.items .. " items"
 end
 
+-- Where a dragged group would go: true and the group it goes under (nil: on its own)
+local function GroupTarget(g)
+    local row = RowUnderMouse()
+    if row then
+        local to = row.group.parent and ns.Group(row.group.parent) or row.group
+        if to == g or g.parent == to.id then return false end
+        return true, to
+    end
+    if g.parent and listBack and listBack:IsMouseOver() then return true, nil end
+    return false
+end
+
 local function DragMove()
     local over = RowUnderMouse()
     local to = over and over.group
     local what = ""
-    if to and to ~= drag.from then what = (CopyHeld() and "Copy to " or "Move to ") .. to.name .. ": " end
+    if drag.group then
+        local go, under = GroupTarget(drag.group)
+        if go then what = under and "Put under " .. under.name .. ": " or "Out on its own: " end
+        to = go and under or nil
+    elseif to and to ~= drag.from then
+        what = (CopyHeld() and "Copy to " or "Move to ") .. ns.GroupPath(to) .. ": "
+    end
     ghost.text:SetText(what .. drag.text)
     for _, r in ipairs(left) do
-        r.ShowChosen(r.group ~= nil and (r == over or (not over and r.group.id == chosen)))
+        r.ShowChosen(r.group ~= nil and (r.group == to or (not to and r.group.id == chosen)))
     end
 end
 
@@ -148,11 +173,27 @@ local function Pick(line)
     anchor = id
 end
 
+local function PutUnder(g, under)
+    local why
+    local done = ns.Change("moving a group", function()
+        local ok, reason = ns.PutUnder(g, under)
+        why = reason
+        return ok
+    end)
+    if why then ns.Print(why) end
+    if done then ns.Print(under and ("%s is under %s now."):format(g.name, under.name) or ("%s is on its own now."):format(g.name)) end
+end
+
 local function DragDrop()
     local p, d = press, drag
     DragCancel()
     if not d then
-        if p then Pick(p.line) end
+        if p and p.line then Pick(p.line) end
+        return Refresh()
+    end
+    if d.group then
+        local go, under = GroupTarget(d.group)
+        if go then PutUnder(d.group, under) end
         return Refresh()
     end
     local row = RowUnderMouse()
@@ -171,18 +212,18 @@ local function DragDrop()
             return any
         end)
         if copy and there == #d.items then
-            ns.Print(("%s is already in %s."):format(d.text, to.name))
+            ns.Print(("%s is already in %s."):format(d.text, ns.GroupPath(to)))
         else
-            ns.Print(("%s %s %s."):format(d.text, copy and "copied to" or "moved to", to.name))
+            ns.Print(("%s %s %s."):format(d.text, copy and "copied to" or "moved to", ns.GroupPath(to)))
         end
         wipe(picked)
     end
     Refresh()
 end
 
-local function Press(line)
+local function Press(line, group)
     local g = Chosen()
-    if not (line and g) or Held() then return end
+    if not (group or (line and g)) or Held() then return end
     if not ghost then
         ghost = CreateFrame("Frame", nil, UIParent)
         ns.ghost = ghost
@@ -206,7 +247,7 @@ local function Press(line)
         end)
     end
     local x, y = GetCursorPosition()
-    press, drag = { line = line, from = g, x = x, y = y }, nil
+    press, drag = { line = line, from = g, group = group, x = x, y = y }, nil
     ghost.icon:Hide()
     ghost.text:Hide()
     ghost:Show()
@@ -336,7 +377,7 @@ local function Import(new)
         return new or n > 0
     end)
     if new then Choose(g.id) end
-    ns.Print(("%d added to %s."):format(n, g.name))
+    ns.Print(("%d added to %s."):format(n, ns.GroupPath(g)))
     mode = "items"
     Refresh()
 end
@@ -353,11 +394,12 @@ local function Delete()
             end
         end)
     else
-        ns.Change("deleting " .. g.name, function()
-            ns.DeleteGroup(g.id)
-            return true
-        end)
-        local first = ns.Groups()[1]
+        local parent = g.parent
+        local n = ns.Change("deleting " .. g.name, function() return ns.DeleteGroup(g.id) end)
+        if n > 1 then
+            ns.Print(("%s and %d %s deleted. Undo brings them back."):format(g.name, n - 1, n == 2 and "subgroup" or "subgroups"))
+        end
+        local first = parent and ns.Group(parent) or ns.Groups()[1]
         Choose(first and first.id)
     end
     Refresh()
@@ -366,6 +408,7 @@ end
 local function Build()
     win = CreateFrame("Frame", "PostmannGroups", UIParent)
     ns.groupsWindow = win
+    ns.CloseOnEsc("PostmannGroups")
     win:Hide()
     win:SetSize(WIDTH, HEIGHT)
     win:SetPoint("CENTER")
@@ -411,14 +454,45 @@ local function Build()
     l:SetPoint("TOPLEFT", PAD, -HEAD)
     l:SetPoint("BOTTOMLEFT", PAD, 40)
     l:SetWidth(LEFT_W)
-    List(l, LEFT_ROWS, left, function(self)
-        if not self.group then return end
-        Choose(self.group.id)
+    listBack = l
+    ns.groupList = l
+    List(l, LEFT_ROWS, left, function(self, button)
+        local g = self.group
+        if not g then return end
+        if button == "RightButton" and g.parent then
+            PutUnder(g, nil)
+        else
+            Choose(g.id)
+        end
         Refresh()
     end, function(by)
         leftOffset = leftOffset + by
         Refresh()
     end)
+    for _, row in ipairs(left) do
+        row:SetScript("OnMouseDown", function(self, button)
+            if button == "LeftButton" and self.group then Press(nil, self.group) end
+        end)
+        row:SetScript("OnEnter", function(self)
+            local g = self.group
+            if not g or drag then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(ns.GroupPath(g), 1, 1, 1)
+            GameTooltip:AddLine(g.parent and "Drag it to another group to put it there. Right-click to make it a group of its own."
+                or "Drag it to another group to make it a subgroup of that one.", 0.6, 0.6, 0.6, true)
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.fold = ns.FoldButton(row, function()
+            local g = row.group
+            if not g then return end
+            ns.Fold(g)
+            -- a hidden group can't stay the chosen one
+            local now = Chosen()
+            if g.folded and now and now.parent == g.id then Choose(g.id) end
+            Refresh()
+        end)
+    end
     win.noGroups = ns.Text(l)
     win.noGroups:SetPoint("TOPLEFT", 10, -12)
     win.noGroups:SetWidth(LEFT_W - 20)
@@ -432,10 +506,21 @@ local function Build()
         win.name:HighlightText()
     end)
     win.new:SetPoint("BOTTOMLEFT", PAD, 12)
-    win.new:SetWidth(LEFT_W / 2 - 1)
+    win.new:SetWidth(LEFT_W / 3 - 2)
+    win.newSub = ns.Button(win, "New sub", function()
+        local g = Chosen()
+        if not g then return end
+        Choose(ns.Change("a new subgroup", function() return ns.NewGroup(nil, g) end).id)
+        Refresh()
+        win.name:SetFocus()
+        win.name:HighlightText()
+    end)
+    win.newSub:SetPoint("BOTTOMLEFT", PAD + LEFT_W / 3, 12)
+    win.newSub:SetWidth(LEFT_W / 3 - 2)
+    ns.Tip(win.newSub, "New subgroup", "Makes a group under the chosen one, for example Leather under Leatherworking.")
     win.delete = ns.Button(win, "Delete", Delete)
-    win.delete:SetPoint("BOTTOMLEFT", PAD + LEFT_W / 2 + 1, 12)
-    win.delete:SetWidth(LEFT_W / 2 - 1)
+    win.delete:SetPoint("BOTTOMLEFT", PAD + 2 * LEFT_W / 3, 12)
+    win.delete:SetWidth(LEFT_W / 3)
 
     -- right: the chosen one
     local x = PAD + LEFT_W + 8
@@ -594,16 +679,20 @@ local function Build()
 end
 
 local function RefreshLeft()
-    local groups = ns.Groups()
+    local groups = ns.VisibleGroups()
+    local indent = ns.HasSubgroups() and 14 or 0
     leftOffset = math.max(0, math.min(leftOffset, #groups - LEFT_ROWS))
     for i, r in ipairs(left) do
         local g = groups[i + leftOffset]
         r.group = g
         r:SetShown(g ~= nil)
         r.icon:Hide()
-        r.text:SetPoint("LEFT", 6, 0)
         if g then
-            r.text:SetText(("%s (%d)"):format(g.name, ns.GroupSize(g)))
+            local subs = not g.parent and #ns.Subgroups(g) > 0
+            r.fold:SetShown(subs)
+            r.fold.Draw(g.folded)
+            r.text:SetPoint("LEFT", 6 + (g.parent and indent * 2 or indent), 0)
+            r.text:SetText(("%s (%d)"):format(g.name, ns.TreeSize(g)))
             local n = ns.GroupStacks(g, bags)
             r.count:SetText(n > 0 and n or "")
             r.ShowChosen(g.id == chosen)
@@ -677,6 +766,7 @@ function Refresh(keepName)
     win.undo:SetShown(items and ns.CanUndo() ~= nil)
     win.ShowHand()
     win.delete:SetShown(g ~= nil)
+    win.newSub:SetShown(g ~= nil)
     win.delete.text:SetText(g and confirm == g.id and "Really?" or "Delete")
     if mode == "import" then
         win.ShowFound()

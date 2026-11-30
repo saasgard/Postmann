@@ -1,14 +1,26 @@
 -- Postmann - Groups.lua
 -- Named groups of items, which of them are ticked for whom, and import and export by item ID.
--- A group: { id =, name =, items = { [itemID] = name or true } }
+-- A group: { id =, name =, items = { [itemID] = name or true }, parent =, folded = }
+-- parent is the id of the group it is a subgroup of. There are two levels: a subgroup has no subgroups.
 
 local ADDON, ns = ...
 
 ---------------------------------------------------------------------------
 -- Groups
 ---------------------------------------------------------------------------
+-- All groups, each followed by its subgroups
 function ns.Groups()
+    local byId = {}
+    for _, g in ipairs(ns.db.groups) do byId[g.id] = g end
+    local function Root(g) return g.parent and byId[g.parent] or g end
     table.sort(ns.db.groups, function(a, b)
+        local ra, rb = Root(a), Root(b)
+        if ra ~= rb then
+            local x, y = ns.Key(ra.name) or "", ns.Key(rb.name) or ""
+            if x ~= y then return x < y end
+            return ra.id < rb.id
+        end
+        if a == ra or b == rb then return a == ra and b ~= rb end
         local x, y = ns.Key(a.name) or "", ns.Key(b.name) or ""
         if x ~= y then return x < y end
         return a.id < b.id
@@ -22,11 +34,45 @@ function ns.Group(id)
     end
 end
 
-local function FreeName(name)
+function ns.Subgroups(g)
+    local list = {}
+    for _, s in ipairs(ns.Groups()) do
+        if s.parent == g.id then list[#list + 1] = s end
+    end
+    return list
+end
+
+-- Without the subgroups of folded groups
+function ns.VisibleGroups()
+    local folded, list = {}, {}
+    for _, g in ipairs(ns.Groups()) do
+        if g.folded and not g.parent then folded[g.id] = true end
+    end
+    for _, g in ipairs(ns.Groups()) do
+        if not (g.parent and folded[g.parent]) then list[#list + 1] = g end
+    end
+    return list
+end
+
+function ns.HasSubgroups()
+    for _, g in ipairs(ns.db.groups) do
+        if g.parent then return true end
+    end
+    return false
+end
+
+-- "Leatherworking > Leather"
+function ns.GroupPath(g)
+    local p = g.parent and ns.Group(g.parent)
+    return p and p.name .. " > " .. g.name or g.name
+end
+
+-- Names are told apart among the groups in the same place
+local function FreeName(name, parent)
     local n, try = 1, name
     local function Taken(s)
         for _, g in ipairs(ns.db.groups) do
-            if ns.Same(g.name, s) then return true end
+            if g.parent == parent and ns.Same(g.name, s) then return true end
         end
     end
     while Taken(try) do
@@ -36,36 +82,88 @@ local function FreeName(name)
     return try
 end
 
-function ns.NewGroup(name)
+-- under: make it a subgroup of this one (or beside it, when that is a subgroup itself)
+function ns.NewGroup(name, under)
     local top = 0
     for _, g in ipairs(ns.db.groups) do top = math.max(top, g.id) end
-    local g = { id = top + 1, name = FreeName(ns.Clean(name) or "New group"), items = {} }
+    local parent = under and (under.parent or under.id) or nil
+    local g = { id = top + 1, name = FreeName(ns.Clean(name) or (parent and "New subgroup" or "New group"), parent),
+                items = {}, parent = parent }
+    -- who gets the whole group gets its new subgroup too
+    local whole = {}
+    if parent then
+        local p = ns.Group(parent)
+        for key in pairs(ns.db.active) do
+            if ns.TickState(key, p) == "all" then whole[#whole + 1] = key end
+        end
+        p.folded = nil
+    end
     table.insert(ns.db.groups, g)
+    for _, key in ipairs(whole) do ns.db.active[key][g.id] = true end
     return g
 end
+
+-- Put a group under another one, or on its own (under = nil). Returns false and why not.
+function ns.PutUnder(g, under)
+    local target = under and under.parent and ns.Group(under.parent) or under
+    if target == g then return false end
+    if (target and target.id or nil) == g.parent then return false end
+    if target and #ns.Subgroups(g) > 0 then
+        return false, ("%s has subgroups of its own, so it can't be put under %s."):format(g.name, target.name)
+    end
+    local parent = target and target.id or nil
+    g.name = FreeName(g.name, parent)
+    g.parent = parent
+    if target then target.folded = nil end
+    return true
+end
+
+function ns.Fold(g) g.folded = not g.folded or nil end
 
 function ns.RenameGroup(g, name)
     name = ns.Clean(name)
     if name then g.name = name end
 end
 
+-- Its subgroups go with it. Returns how many groups went.
 function ns.DeleteGroup(id)
-    for i, g in ipairs(ns.db.groups) do
-        if g.id == id then
+    local n = 0
+    for i = #ns.db.groups, 1, -1 do
+        local g = ns.db.groups[i]
+        if g.id == id or g.parent == id then
             table.remove(ns.db.groups, i)
-            break
+            n = n + 1
+            -- a new group can get the same number: it must not be ticked already
+            for key, ticked in pairs(ns.db.active) do
+                ticked[g.id] = nil
+                if next(ticked) == nil then ns.db.active[key] = nil end
+            end
         end
     end
-    -- a new group can get the same number: it must not be ticked already
-    for key, ticked in pairs(ns.db.active) do
-        ticked[id] = nil
-        if next(ticked) == nil then ns.db.active[key] = nil end
-    end
+    return n
 end
 
 function ns.GroupSize(g)
     local n = 0
     for _ in pairs(g.items) do n = n + 1 end
+    return n
+end
+
+-- Everything in a group and its subgroups, each item once
+function ns.TreeItems(g)
+    local all = {}
+    for id in pairs(g.items) do all[id] = true end
+    for _, s in ipairs(ns.db.groups) do
+        if s.parent == g.id then
+            for id in pairs(s.items) do all[id] = true end
+        end
+    end
+    return all
+end
+
+function ns.TreeSize(g)
+    local n = 0
+    for _ in pairs(ns.TreeItems(g)) do n = n + 1 end
     return n
 end
 
@@ -131,7 +229,7 @@ end
 function ns.AlsoIn(itemID, g)
     local names = {}
     for _, other in ipairs(ns.Groups()) do
-        if other ~= g and other.items[itemID] then names[#names + 1] = other.name end
+        if other ~= g and other.items[itemID] then names[#names + 1] = ns.GroupPath(other) end
     end
     return names
 end
@@ -155,11 +253,11 @@ function ns.BagItems()
     return found
 end
 
--- Stacks of a group in the bags
+-- Stacks of a group and its subgroups in the bags
 function ns.GroupStacks(g, found)
-    local n = 0
+    local n, all = 0, ns.TreeItems(g)
     for id, e in pairs(found) do
-        if g.items[id] then n = n + e.stacks end
+        if all[id] then n = n + e.stacks end
     end
     return n
 end
@@ -245,11 +343,33 @@ function ns.IsTicked(name, id)
     return ticked ~= nil and ticked[id] == true
 end
 
+-- "all", "some" or "none" of a group and its subgroups. A group that only holds subgroups has no say itself.
+function ns.TickState(name, g)
+    local on, off = false, false
+    local subs = ns.Subgroups(g)
+    if #subs == 0 or next(g.items) ~= nil then
+        if ns.IsTicked(name, g.id) then on = true else off = true end
+    end
+    for _, s in ipairs(subs) do
+        if ns.IsTicked(name, s.id) then on = true else off = true end
+    end
+    return on and (off and "some" or "all") or "none"
+end
+
+-- A group takes its subgroups along
 function ns.Tick(name, id)
+    local g = ns.Group(id)
+    if not g then return end
     local key = TickKey(name)
+    local on = ns.TickState(name, g) ~= "all" or nil
     local ticked = ns.db.active[key] or {}
-    ticked[id] = not ticked[id] or nil
-    ns.db.active[key] = next(ticked) ~= nil and ticked or nil
+    ns.db.active[key] = ticked
+    ticked[id] = on
+    for _, s in ipairs(ns.Subgroups(g)) do ticked[s.id] = on end
+    -- a group that only holds subgroups follows them
+    local p = g.parent and ns.Group(g.parent)
+    if p and next(p.items) == nil then ticked[p.id] = ns.TickState(name, p) == "all" or nil end
+    if next(ticked) == nil then ns.db.active[key] = nil end
 end
 
 -- The Fill mail button
@@ -257,7 +377,7 @@ function ns.Fill()
     local name = ns.Recipient()
     local list = {}
     for _, g in ipairs(ns.Groups()) do
-        if ns.IsTicked(name, g.id) then list[#list + 1] = { group = g, label = g.name } end
+        if ns.IsTicked(name, g.id) then list[#list + 1] = { group = g, label = ns.GroupPath(g) } end
     end
     if #list == 0 then
         return ns.Print(("no groups are ticked%s. Press Groups."):format(name and " for " .. name or ""))
@@ -271,11 +391,26 @@ function ns.InGroup(g, itemID) return g.items[itemID] ~= nil end
 -- Import and export
 ---------------------------------------------------------------------------
 -- Reads item IDs out of any text: plain numbers, Wowhead links (item=2589), item links and TSM's i:2589.
--- Our own export also has the name ("# Leather").
--- Returns { name =, items = { [id] = true }, found =, unknown = }
+-- Our own export also has the name ("# Leatherworking") and subgroups ("## Leather").
+-- Returns { name =, items = { [id] = true }, found =, unknown =, subs = { the same for each subgroup } }
 function ns.ReadItems(text)
-    local r = { items = {}, found = 0, unknown = 0 }
+    local r = { items = {}, found = 0, unknown = 0, subs = {} }
     text = "\n" .. (text or ""):gsub("\r", "\n")
+    -- first the subgroups: each goes on until the next
+    local at = text:find("\n%s*##")
+    if at then
+        local rest = text:sub(at)
+        text = text:sub(1, at - 1)
+        while rest do
+            local _, stop, name = rest:find("^\n%s*##([^\n]*)")
+            local following = rest:find("\n%s*##", stop + 1)
+            local s = ns.ReadItems(rest:sub(stop + 1, following and following - 1 or nil))
+            s.name = ns.Clean(name) or "Subgroup"
+            r.subs[#r.subs + 1] = s
+            r.found, r.unknown = r.found + s.found, r.unknown + s.unknown
+            rest = following and rest:sub(following) or nil
+        end
+    end
     text = text:gsub("\n%s*#([^\n]*)", function(name)
         r.name = r.name or ns.Clean(name)
         return "\n"
@@ -308,7 +443,8 @@ function ns.ReadItems(text)
     return r
 end
 
--- Returns how many were new
+-- Returns how many were new. Subgroups go to those with the same name, or new ones; into a subgroup
+-- everything goes together.
 function ns.ImportInto(g, r)
     local n = 0
     for id in pairs(r.items) do
@@ -317,14 +453,34 @@ function ns.ImportInto(g, r)
             n = n + 1
         end
     end
+    for _, s in ipairs(r.subs) do
+        local into = g
+        if not g.parent then
+            into = nil
+            for _, old in ipairs(ns.Subgroups(g)) do
+                if ns.Same(old.name, s.name) then into = old end
+            end
+            into = into or ns.NewGroup(s.name, g)
+        end
+        n = n + ns.ImportInto(into, { items = s.items, subs = {} })
+    end
     return n
 end
 
-function ns.ExportGroup(g)
+local function IdList(g)
     local items = {}
     for id in pairs(g.items) do items[#items + 1] = id end
     table.sort(items)
-    return "# " .. g.name .. "\n" .. table.concat(items, ", ")
+    return table.concat(items, ", ")
+end
+
+function ns.ExportGroup(g)
+    local out = { "# " .. g.name, IdList(g) }
+    for _, s in ipairs(ns.Subgroups(g)) do
+        out[#out + 1] = "## " .. s.name
+        out[#out + 1] = IdList(s)
+    end
+    return table.concat(out, "\n")
 end
 
 ---------------------------------------------------------------------------
@@ -378,7 +534,8 @@ function ns.RepairGroups()
                 if id and id > 0 and id == math.floor(id) then items[id] = type(name) == "string" and name or true end
             end
             local id = tonumber(g.id)
-            good[#good + 1] = { id = id and not used[id] and id or nil, name = ns.Clean(g.name) or "Group", items = items }
+            good[#good + 1] = { id = id and not used[id] and id or nil, name = ns.Clean(g.name) or "Group", items = items,
+                                  parent = tonumber(g.parent), folded = g.folded == true or nil }
             if good[#good].id then used[id] = true end
         end
     end
@@ -390,6 +547,12 @@ function ns.RepairGroups()
         end
     end
     ns.db.groups = good
+    local parents = {}
+    for _, g in ipairs(good) do parents[g.id] = g.parent or false end
+    for _, g in ipairs(good) do
+        -- no such group, itself, or a subgroup of something
+        if g.parent and (parents[g.parent] ~= false or g.parent == g.id) then g.parent = nil end
+    end
     local active = {}
     for key, ticked in pairs(ns.db.active) do
         if type(key) == "string" and type(ticked) == "table" then

@@ -224,8 +224,9 @@ local function CloseMenu() if menu then menu:Hide() end end
 
 local function BuildMenu()
     local W, H, PAD = 160, 20, 6
-    menu = CreateFrame("Frame", nil, arrow, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    menu = CreateFrame("Frame", "PostmannInboxMenu", arrow, BackdropTemplateMixin and "BackdropTemplate" or nil)
     ns.inboxMenu = menu
+    ns.CloseOnEsc("PostmannInboxMenu")
     menu:Hide()
     menu:SetSize(W, #ns.CATEGORIES * H + 2 * PAD)
     menu:SetPoint("TOPRIGHT", arrow, "BOTTOMRIGHT", 0, -2)

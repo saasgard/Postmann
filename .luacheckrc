@@ -2,7 +2,7 @@ std = "lua51"
 max_line_length = false
 exclude_files = { ".luacheckrc", "tests" }
 ignore = { "212", "43.", "211/ADDON", "211/_.*" }
-globals = { "PostmannDB", "SLASH_POSTMANN1", "SlashCmdList" }
+globals = { "PostmannDB", "SLASH_POSTMANN1", "SLASH_POSTMANN2", "SlashCmdList", "UISpecialFrames" }
 read_globals = {
     "issecretvalue", "UnitName", "UnitClass", "UnitFactionGroup", "SendMailFrame", "SendMailNameEditBox", "MailFrame",
     "C_Timer", "C_Container", "C_Texture", "CreateFrame", "hooksecurefunc", "HasSendMailItem", "ATTACHMENTS_MAX_SEND",

@@ -54,10 +54,11 @@ function ns.ToggleNever(itemID, link)
         ns.Print(("%s is on your never-mail list now."):format(link))
     end
     ns.RefreshPanel()
+    ns.RefreshSettings()
 end
 
 function ns.NeverRows()
-    local rows = { { header = "Never mail" } }
+    local rows = {}
     for _, e in ipairs(Sorted(ns.db.never)) do
         rows[#rows + 1] = { text = e.text, remove = function() ns.db.never[e.id] = nil end }
     end

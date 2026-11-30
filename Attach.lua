@@ -169,7 +169,7 @@ end
 -- A click on an item in the bags. The game sends clicks with a modifier here and does not use the item.
 function ns.OnItemClick(link, location)
     local editing = ns.EditedGroup()
-    if not editing and not ns.OnSendTab() then return end
+    if not editing and not ns.OnSendTab() and not ns.SettingsShown() then return end
     if ns.IsSecret(link) or type(link) ~= "string" then return end
     if GetMouseButtonClicked() ~= "RightButton" then return end
     local function Held(fn) return fn() and true or false end
@@ -190,6 +190,7 @@ function ns.OnItemClick(link, location)
     if action == "never" then return ns.ToggleNever(itemID, link) end
     -- with the groups window open the same clicks add to the chosen group
     if editing then return ns.BagClickToGroup(action, itemID, link) end
+    if not ns.OnSendTab() then return end
     if ns.IsNever(itemID) then
         return ns.Print(("%s is on your never-mail list. %s takes it off."):format(link, ns.ClickFor("never").label))
     end

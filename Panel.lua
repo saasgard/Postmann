@@ -1,5 +1,5 @@
 -- Postmann - Panel.lua
--- The list beside the mail window, with a page of settings, in two looks (switched live):
+-- The list beside the mail window, with a page of groups, in two looks (switched live):
 --   game   - the mail window's own metal frame, stone and red buttons
 --   modern - flat and dark
 -- Only own frames with the game's textures: none of its popups, menus or widget templates, and nothing is added
@@ -20,14 +20,8 @@ ns.SKINS = {
 local panel
 local rowFrames = {}
 local skinned = {}                    -- functions that dress a widget: f(game)
-local offset, page = 0, "list"      -- list, groups, never, settings
+local offset, page = 0, "list"      -- list, groups
 ns.rowFrames = rowFrames
-
--- The page you see, "list" when there is none
-function ns.Page()
-    if not (panel and panel:IsShown()) or ns.db.collapsed then return "list" end
-    return page
-end
 
 local function Game() return ns.db.skin ~= "modern" end
 
@@ -225,9 +219,40 @@ local function Bar(f, layer, r, g, b, a)
     return function(v) shown = v Draw() end
 end
 
--- for Inbox.lua and GroupsUI.lua
+-- The plus and minus in front of a group with subgroups
+local function FoldButton(parent, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(14, 14)
+    b:SetPoint("LEFT", 3, 0)
+    b.art = b:CreateTexture(nil, "ARTWORK")
+    b.art:SetAllPoints()
+    -- modern: two thin lines
+    b.across, b.down = b:CreateTexture(nil, "ARTWORK"), b:CreateTexture(nil, "ARTWORK")
+    b.across:SetSize(9, 1)
+    b.down:SetSize(1, 9)
+    local shade = Fill(b, 1, 1, 1, 0.12, "HIGHLIGHT")
+    for _, t in ipairs({ b.across, b.down }) do
+        t:SetPoint("CENTER")
+        t:SetColorTexture(0.8, 0.8, 0.8, 1)
+    end
+    b:SetScript("OnClick", onClick)
+    b.Draw = function(folded)
+        b.folded = folded and true or false
+        local game = Game()
+        b.art:SetTexture(folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+        b.art:SetShown(game)
+        b.across:SetShown(not game)
+        b.down:SetShown(not game and b.folded)
+        shade:SetShown(not game)
+    end
+    Skin(function() b.Draw(b.folded) end)
+    return b
+end
+ns.FoldButton = FoldButton
+
+-- for Inbox.lua, GroupsUI.lua and SettingsUI.lua
 ns.Skin, ns.Text, ns.Tip, ns.Button, ns.Bar = Skin, Text, Tip, Button, Bar
-ns.FillColor, ns.Border = Fill, Border
+ns.FillColor, ns.Border, ns.CheckButton = Fill, Border, CheckButton
 
 local function MakeRow(parent, i)
     local r = CreateFrame("Button", nil, parent)
@@ -244,17 +269,26 @@ local function MakeRow(parent, i)
     r.count:SetTextColor(0.4, 0.9, 0.4)
     -- the box to tick, on the Groups page
     r.box = r:CreateTexture(nil, "BORDER")
-    r.box:SetSize(20, 20)
-    r.box:SetPoint("LEFT", 2, 0)
     r.tick = r:CreateTexture(nil, "ARTWORK")
     r.tick:SetSize(20, 20)
-    r.tick:SetPoint("LEFT", 2, 0)
     r.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    Skin(function(game)
-        if game then r.box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up") else r.box:SetColorTexture(1, 1, 1, 0.16) end
+    r.Indent = function(x)
+        local game = Game()
         r.box:SetSize(game and 20 or 14, game and 20 or 14)
         r.box:ClearAllPoints()
-        r.box:SetPoint("LEFT", game and 2 or 5, 0)
+        r.box:SetPoint("LEFT", x + (game and 2 or 5), 0)
+        r.tick:ClearAllPoints()
+        r.tick:SetPoint("LEFT", x + 2, 0)
+    end
+    Skin(function(game)
+        if game then r.box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up") else r.box:SetColorTexture(1, 1, 1, 0.16) end
+        r.Indent(0)
+    end)
+    r.fold = FoldButton(r, function()
+        if not (r.row and r.row.group) then return end
+        ns.Fold(r.row.group)
+        ns.RefreshPanel()
+        ns.RefreshGroups()
     end)
     r.star = CreateFrame("Button", nil, r)
     r.star:SetSize(18, 18)
@@ -276,7 +310,7 @@ local function MakeRow(parent, i)
         if row.toggle then
             row.toggle()
         elseif button == "RightButton" then
-            if row.remove then row.remove() else ns.Remove(row.kind, row.name) end
+            ns.Remove(row.kind, row.name)
             GameTooltip:Hide()
         elseif row.name then
             ns.SetRecipient(row.name)
@@ -293,8 +327,7 @@ local function MakeRow(parent, i)
             GameTooltip:AddLine(("%d %s in your bags for this name."):format(waiting, waiting == 1 and "stack" or "stacks"), 0.4, 0.9, 0.4, true)
         end
         GameTooltip:AddLine(row.name and "Click to send to this character. Right-click to take the name off the list."
-            or row.toggle and "Click to turn this group on or off."
-            or "Right-click to take this off the list.", nil, nil, nil, true)
+            or (row.subs and "Click to turn this group and its subgroups on or off." or "Click to turn this group on or off."), nil, nil, nil, true)
         GameTooltip:Show()
     end)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -401,7 +434,7 @@ local function BuildBack(f)
     end
 end
 
--- The sunken area behind the names and the settings
+-- The sunken area behind the names
 local function BuildInset(parent)
     local f = CreateFrame("Frame", nil, parent)
     local marble = Tiled(f, "Interface\\FrameGeneral\\UI-Background-Marble", -5)
@@ -426,75 +459,6 @@ local function BuildList(inset)
     panel.empty:SetWidth(WIDTH - LEFT - RIGHT - 20)
     panel.empty:SetWordWrap(true)
     panel.empty:SetTextColor(0.6, 0.6, 0.6)
-    return f
-end
-
-local function BuildSettings(inset)
-    local f = CreateFrame("Frame", nil, inset)
-    f:SetAllPoints()
-    local y = -10
-    local function Header(text)
-        local t = Text(f)
-        t:SetPoint("TOPLEFT", 10, y)
-        t:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-        t:SetText(text)
-        y = y - 18
-    end
-    local function Choices(setting, list, after)
-        local made = {}
-        for i, c in ipairs(list) do
-            local b = CheckButton(f, c.label, function()
-                ns.db[setting] = c.key
-                if after then after() end
-                ns.RefreshPanel()
-            end)
-            b:SetPoint("TOPLEFT", 10, y)
-            b:SetPoint("TOPRIGHT", -6, y)
-            b.key = c.key
-            made[i] = b
-            y = y - 24
-        end
-        y = y - 10
-        return made
-    end
-    Header("Look")
-    panel.skins = Choices("skin", ns.SKINS, function() ns.ApplySkin() end)
-    local function Wide(label, onClick)
-        local b = Button(f, label, onClick)
-        b:SetPoint("TOPLEFT", 10, y)
-        b:SetPoint("TOPRIGHT", -10, y)
-        y = y - 25
-        return b
-    end
-    panel.clicks = {}
-    for _, c in ipairs({ { "item", "All of one item" }, { "kind", "All of its category" } }) do
-        Header(c[2])
-        local b = Wide("", function()
-            ns.NextClick(c[1])
-            ns.RefreshPanel()
-        end)
-        Tip(b, c[2], "Right-click an item in your bags with this key held. Click here to choose another key.")
-        panel.clicks[c[1]] = b
-        y = y - 8
-    end
-    panel.warn = CheckButton(f, "Warn about new names", function()
-        ns.db.warn = not ns.db.warn
-        ns.RefreshGuard()
-        ns.RefreshPanel()
-    end)
-    panel.warn:SetPoint("TOPLEFT", 10, y)
-    panel.warn:SetPoint("TOPRIGHT", -6, y)
-    Tip(panel.warn, "Warn about new names",
-        "The first time you send to a name, Send has to be pressed twice. Your characters, favorites and guild are never new.")
-    y = y - 27
-    panel.neverButton = Wide("", function()
-        page, offset = "never", 0
-        ns.RefreshPanel()
-    end)
-    Wide("Move back beside the mail", function()
-        ns.db.pos = nil
-        ns.PlacePanel()
-    end)
     return f
 end
 
@@ -553,11 +517,11 @@ local function Build()
     inset:SetPoint("TOPLEFT", LEFT - 2, -HEAD)
     inset:SetPoint("BOTTOMRIGHT", -RIGHT + 2, FOOT)
     panel.list = BuildList(inset)
-    panel.settings = BuildSettings(inset)
 
     panel.keep = CheckButton(body, "Keep the recipient", function()
         ns.db.keep = not ns.db.keep
         ns.RefreshPanel()
+        ns.RefreshSettings()
     end)
     panel.keep:SetPoint("BOTTOMLEFT", LEFT, 60)
     panel.keep:SetPoint("BOTTOMRIGHT", -RIGHT, 60)
@@ -584,8 +548,8 @@ local function Build()
     panel.add:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     panel.options = Button(body, "Settings", function()
-        page = page == "list" and "settings" or page == "never" and "settings" or "list"
-        offset = 0
+        if page == "list" then return ns.ToggleSettings() end
+        page, offset = "list", 0
         ns.RefreshPanel()
     end)
     panel.options:SetWidth(half - 1)
@@ -611,24 +575,28 @@ function ns.ApplySkin()
     for _, f in ipairs(skinned) do f(Game()) end
     ns.PlacePanel()
     ns.RefreshPanel()
+    ns.RefreshSettings()
 end
 
 local function PageRows(to, found)
     if page == "groups" then
         local rows = { { header = to and "Groups for " .. to or "Groups" } }
-        for _, g in ipairs(ns.Groups()) do
+        local indent = ns.HasSubgroups() and 14 or 0
+        for _, g in ipairs(ns.VisibleGroups()) do
+            local state = ns.TickState(to, g)
             rows[#rows + 1] = {
-                text = ("%s (%d)"):format(g.name, ns.GroupSize(g)),
-                ticked = ns.IsTicked(to, g.id),
+                text = ("%s (%d)"):format(g.name, ns.TreeSize(g)),
+                group = g,
+                subs = not g.parent and #ns.Subgroups(g) > 0,
+                indent = g.parent and indent * 2 or indent,
+                ticked = state ~= "none",
+                partly = state == "some",
                 count = ns.GroupStacks(g, found),
                 toggle = function() ns.Tick(ns.Recipient(), g.id) end,
             }
         end
         return rows, #rows == 1 and "No groups yet. Press Edit groups to make one."
             or "Tick the groups you want. Fill mail adds everything in them. The ticks are remembered for each name. The green number is how many stacks you have."
-    elseif page == "never" then
-        return ns.NeverRows(), ("%s on an item in your bags puts it here or takes it off. Postmann never adds these to a mail.")
-            :format(ns.ClickFor("never").label)
     end
     local rows = ns.Rows()
     return rows, #rows == 0 and "No names yet. Write a name in the To field and press Add favorite, or send a mail." or nil
@@ -646,9 +614,14 @@ local function RefreshList()
         if row then
             local isName = row.name ~= nil
             f.text:SetText(row.header or row.name or row.text)
-            f.text:SetPoint("LEFT", row.toggle and 26 or 5, 0)
+            f.text:SetPoint("LEFT", row.toggle and 26 + row.indent or 5, 0)
             f.box:SetShown(row.toggle ~= nil)
             f.tick:SetShown(row.ticked == true)
+            -- faint when only some of the subgroups are on
+            f.tick:SetAlpha(row.partly and 0.35 or 1)
+            f.Indent(row.indent or 0)
+            f.fold:SetShown(row.subs == true)
+            if row.subs then f.fold.Draw(row.group.folded) end
             -- green: stacks in the bags for this group, or waiting for this name
             local n = row.count or (isName and ns.NameStacks(row.name, found)) or 0
             f.count:SetText(n > 0 and n or "")
@@ -689,18 +662,10 @@ function ns.RefreshPanel()
     panel.body:SetShown(not folded)
     if folded then return end
 
-    panel.list:SetShown(page ~= "settings")
-    panel.settings:SetShown(page == "settings")
     panel.options.text:SetText(page == "list" and "Settings" or "Back")
     panel.add.text:SetText(page == "groups" and "Edit groups" or "Add favorite")
     panel.keep.Check(ns.db.keep)
-    for _, b in ipairs(panel.skins) do b.Check(b.key == (Game() and "game" or "modern")) end
-    for action, b in pairs(panel.clicks) do b.text:SetText(ns.ClickFor(action).label) end
-    panel.warn.Check(ns.db.warn)
-    local never = 0
-    for _ in pairs(ns.db.never) do never = never + 1 end
-    panel.neverButton.text:SetText(("Never mail (%d)"):format(never))
-    if page ~= "settings" then RefreshList() end
+    RefreshList()
 end
 
 function ns.ShowPanel(show)
