@@ -1,16 +1,18 @@
 -- Postmann - SettingsUI.lua
--- The settings window (/pm): settings on the left, the never-mail list on the right.
+-- The settings window (/pm): settings on the left; on the right the names with their groups, or the never-mail list.
 
 local ADDON, ns = ...
 
-local WIDTH, HEIGHT, PAD, HEAD = 500, 400, 14, 32
-local LEFT_W, ROW, ROWS = 230, 20, 11
+local WIDTH, HEIGHT, PAD, HEAD = 520, 430, 14, 32
+local LEFT_W, ROW, ROWS = 230, 20, 13
 local GOLD = { 1, 0.82, 0 }
 
 local win
 local offset = 0
 local rows = {}
-ns.neverRows = rows
+local page = "names"              -- names, never
+local opened                      -- the name whose groups are shown: { name = } (no name: {})
+ns.settingsRows = rows
 
 local Refresh
 
@@ -81,36 +83,64 @@ local function BuildSettings(f)
     y = y - 10
 
     win.groups = Place(ns.Button(f, "Edit groups", function() ns.ToggleGroups() end), 25)
+    win.queue = Place(ns.Button(f, "Open the queue", function() ns.ToggleQueue() end), 25)
     win.place = Place(ns.Button(f, "Move the list back to the mail", function()
         ns.db.pos = nil
         ns.PlacePanel()
     end), 25)
 end
 
-local function BuildNever(f)
-    win.neverTitle = Header(f, "Never mail", 10, -10)
+local function Show(what)
+    page, opened, offset = what, nil, 0
+    Refresh()
+end
+
+local function BuildRight(f)
+    win.tabs = {}
+    for i, t in ipairs({ { "names", "Groups by name" }, { "never", "Never mail" } }) do
+        local b = ns.Button(f, t[2], function() Show(t[1]) end)
+        b:SetWidth((WIDTH - LEFT_W - 2 * PAD - 8 - 20) / 2 - 1)
+        if i == 1 then b:SetPoint("TOPLEFT", 10, -10) else b:SetPoint("TOPRIGHT", -10, -10) end
+        win.tabs[t[1]] = b
+    end
     for i = 1, ROWS do
         local r = CreateFrame("Button", nil, f)
         r:SetHeight(ROW)
-        r:SetPoint("TOPLEFT", 4, -28 - (i - 1) * ROW)
-        r:SetPoint("TOPRIGHT", -4, -28 - (i - 1) * ROW)
+        r:SetPoint("TOPLEFT", 6, -38 - (i - 1) * ROW)
+        r:SetPoint("TOPRIGHT", -6, -38 - (i - 1) * ROW)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        ns.Bar(r, "HIGHLIGHT", 1, 1, 1, 0.1)
+        r.ShowHover = ns.Bar(r, "HIGHLIGHT", 1, 1, 1, 0.1)
         r.text = ns.Text(r)
-        r.text:SetPoint("LEFT", 6, 0)
-        r.text:SetPoint("RIGHT", -4, 0)
+        r.text:SetPoint("LEFT", 5, 0)
+        r.text:SetPoint("RIGHT", -34, 0)
+        r.count = ns.Text(r, "RIGHT")
+        r.count:SetPoint("RIGHT", -5, 0)
+        ns.TickBox(r)
         r:SetScript("OnClick", function(self, button)
-            if button ~= "RightButton" or not self.row then return end
-            self.row.remove()
+            local row = self.row
+            if not row or row.header then return end
+            if row.toggle then
+                row.toggle()
+            elseif row.remove then
+                if button ~= "RightButton" then return end
+                row.remove()
+            elseif row.back then
+                return Show("names")
+            else
+                opened, offset = { name = row.name }, 0
+            end
             GameTooltip:Hide()
             Refresh()
             ns.RefreshPanel()
         end)
         r:SetScript("OnEnter", function(self)
-            if not self.row then return end
+            local row = self.row
+            if not row or row.header or row.back then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(self.row.text, 1, 1, 1)
-            GameTooltip:AddLine("Right-click to take this off the list.", nil, nil, nil, true)
+            GameTooltip:SetText(row.text, 1, 1, 1)
+            GameTooltip:AddLine(row.remove and "Right-click to take this off the list."
+                or row.toggle and "Click to turn this group on or off for the name."
+                or "Click to choose the groups.", nil, nil, nil, true)
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -129,38 +159,8 @@ local function BuildNever(f)
 end
 
 local function Build()
-    win = CreateFrame("Frame", "PostmannSettings", UIParent)
+    win = ns.MakeWindow("PostmannSettings", "Postmann settings", WIDTH, HEIGHT)
     ns.settingsWindow = win
-    ns.CloseOnEsc("PostmannSettings")
-    win:Hide()
-    win:SetSize(WIDTH, HEIGHT)
-    win:SetPoint("CENTER")
-    win:SetFrameStrata("DIALOG")
-    win:SetToplevel(true)
-    win:SetClampedToScreen(true)
-    win:EnableMouse(true)
-    win:SetMovable(true)
-    win:RegisterForDrag("LeftButton")
-    win:SetScript("OnDragStart", function(self) self:StartMoving() end)
-    win:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        self:SetUserPlaced(false)
-    end)
-    ns.BuildBack(win)
-    local top = CreateFrame("Frame", nil, win)
-    top:SetAllPoints()
-    top:SetFrameLevel(win:GetFrameLevel() + 30)
-    local title = ns.Text(top, "CENTER")
-    title:SetFontObject(GameFontNormal)
-    title:SetText("Postmann settings")
-    win.close = ns.CornerButton(win, function() win:Hide() end)
-    win.close:SetFrameLevel(win:GetFrameLevel() + 40)
-    ns.Skin(function(game)
-        title:ClearAllPoints()
-        if game then title:SetPoint("TOP", win, "TOP", 0, -6) else title:SetPoint("TOPLEFT", win, "TOPLEFT", 10, -7) end
-        win.DrawBack(false)
-        win.close.Draw("RedButton-Exit", "x")
-    end)
 
     local l = ns.BuildInset(win)
     l:SetPoint("TOPLEFT", PAD, -HEAD)
@@ -170,7 +170,7 @@ local function Build()
     local r = ns.BuildInset(win)
     r:SetPoint("TOPLEFT", PAD + LEFT_W + 8, -HEAD)
     r:SetPoint("BOTTOMRIGHT", -PAD, 14)
-    BuildNever(r)
+    BuildRight(r)
 end
 
 function Refresh()
@@ -182,22 +182,55 @@ function Refresh()
     end
     win.keep.Check(ns.db.keep)
     win.warn.Check(ns.db.warn)
-    local list = ns.NeverRows()
-    offset = math.max(0, math.min(offset, #list - ROWS))
-    win.neverTitle:SetText(("Never mail (%d)"):format(#list))
-    for i, r in ipairs(rows) do
-        r.row = list[i + offset]
-        r:SetShown(r.row ~= nil)
-        if r.row then r.text:SetText(r.row.text) end
+    local never = ns.NeverRows()
+    win.tabs.never.text:SetText(("Never mail (%d)"):format(#never))
+    local list, help
+    if page == "never" then
+        list = never
+        help = ("%s on an item in your bags puts it here or takes it off, also while this window is open. Postmann never adds these to a mail.")
+            :format(ns.ClickFor("never").label)
+    elseif opened then
+        list = { { text = "< All names", back = true }, { header = opened.name or "When the To field is empty" } }
+        for _, row in ipairs(ns.TickRows(opened.name, ns.BagItems())) do list[#list + 1] = row end
+        help = #list == 2 and "No groups yet. Press Edit groups to make one."
+            or "Tick the groups that go to this name. Green is how many stacks you have."
+    else
+        list = ns.NameRows()
+        for _, row in ipairs(list) do
+            if not row.header then row.groups = ns.TickCount(row.name) end
+        end
+        help = "Click a name to choose its groups. The number is how many are ticked."
     end
-    win.help:SetText(("%s on an item in your bags puts it here or takes it off, also while this window is open. Postmann never adds these to a mail.")
-        :format(ns.ClickFor("never").label))
+    offset = math.max(0, math.min(offset, #list - ROWS))
+    for i, r in ipairs(rows) do
+        local row = list[i + offset]
+        r.row = row
+        r:SetShown(row ~= nil)
+        if row then
+            r.DrawGroup(row)
+            r.ShowHover(not row.header)
+            r.text:SetText(row.header or row.text)
+            local n = row.count or row.groups or 0
+            r.count:SetText(n > 0 and n or "")
+            if row.count then r.count:SetTextColor(0.4, 0.9, 0.4) else r.count:SetTextColor(1, 0.82, 0) end
+            local color = row.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[row.class]
+            if row.header then
+                r.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+            elseif color then
+                r.text:SetTextColor(color.r, color.g, color.b)
+            else
+                r.text:SetTextColor(1, 1, 1)
+            end
+        end
+    end
+    win.help:SetText(help)
 end
 ns.RefreshSettings = function() Refresh() end
 
 function ns.ToggleSettings()
     if not win then Build() end
     if win:IsShown() then return win:Hide() end
+    opened, offset = nil, 0
     win:Show()
     Refresh()
 end

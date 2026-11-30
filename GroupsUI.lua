@@ -56,6 +56,8 @@ local function Held()
     return itemID, not ns.IsSecret(link) and type(link) == "string" and link or nil
 end
 
+ns.HeldItem = Held
+
 -- Returns true when something was held, so a click does nothing else
 local function TakeHeld(g)
     local itemID, link = Held()
@@ -267,6 +269,8 @@ local function Field(parent)
     e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     return e
 end
+
+ns.Field = Field
 
 local function List(parent, count, rows, onClick, onWheel)
     for i = 1, count do
@@ -774,12 +778,15 @@ function Refresh(keepName)
         win.status:SetText("Press Ctrl+C to copy.")
     end
     ns.RefreshPanel()
+    ns.RefreshSettings()
 end
 ns.RefreshGroups = function() Refresh() end
 
 function ns.ToggleGroups()
     if not win then Build() end
     if win:IsShown() then return win:Hide() end
+    -- the same clicks in the bags can't mean two things
+    if ns.queueWindow then ns.queueWindow:Hide() end
     if not Chosen() then
         local first = ns.Groups()[1]
         Choose(first and first.id)
@@ -799,6 +806,7 @@ for _, e in ipairs({ "BAG_UPDATE_DELAYED", "MAIL_SEND_INFO_UPDATE" }) do events:
 events:SetScript("OnEvent", function(_, event)
     if event == "CURSOR_CHANGED" then
         if win and win:IsShown() then win.ShowHand() end
+        ns.RefreshQueue()
         return
     end
     if waiting or drag then return end
@@ -806,6 +814,7 @@ events:SetScript("OnEvent", function(_, event)
     C_Timer.After(0.3, function()
         waiting = nil
         if drag then return end
+        ns.RefreshQueue()
         -- the window refreshes the panel too
         if win and win:IsShown() then Refresh(true) else ns.RefreshPanel() end
     end)

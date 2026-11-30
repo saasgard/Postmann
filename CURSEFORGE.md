@@ -26,9 +26,13 @@ A group can have subgroups, like Leather and Crafted under Leatherworking. Tick 
 
 In the groups window you can drag items in from your bags, move or copy them between groups, search, and undo mistakes. You can paste a list of item IDs or Wowhead item links to make a group, and export a group as text to give to someone else.
 
+## The queue
+
+Put things together while you are out in the world. Open the queue with `/pm queue`, choose a name, and click or drag items from your bags. When you get to a mailbox, press Post queue and it fills the mails one after the other. You press Send, and the items leave the queue as they are sent.
+
 ## Opening mail
 
-The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each. COD mail and mail from a GM is left for you to open.
+The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each. COD mail and mail from a GM is left for you to open. Above the list you see how much gold is in your mail.
 
 ## Good to know
 
@@ -43,6 +47,7 @@ The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Exp
 
 - `/pm` opens the settings
 - `/pm groups` opens the groups window
+- `/pm queue` opens the queue
 - `/pm reset` moves the list back beside the mail window
 
 ## Feedback

@@ -11,8 +11,10 @@ Core.lua
 Rules.lua
 Lists.lua
 Groups.lua
+Queue.lua
 Attach.lua
 Panel.lua
 Inbox.lua
 GroupsUI.lua
 SettingsUI.lua
+QueueUI.lua

@@ -7,9 +7,9 @@
 
 local ADDON, ns = ...
 
-local WIDTH, HEIGHT, ROW, ROWS = 224, 424, 20, 14
+local WIDTH, HEIGHT, ROW, ROWS = 224, 424, 20, 13
 local LEFT, RIGHT = 12, 10            -- from the panel's sides to the content
-local HEAD, FOOT, FOLDED = 30, 88, 26
+local HEAD, FOOT, FOLDED = 30, 113, 26
 local GOLD = { 1, 0.82, 0 }
 
 ns.SKINS = {
@@ -250,9 +250,113 @@ local function FoldButton(parent, onClick)
 end
 ns.FoldButton = FoldButton
 
+-- Gives a row a box to tick and a plus or minus, and r.DrawGroup(row) to draw a group in it.
+-- row: { group =, ticked =, partly =, subs =, indent = }, or anything else for neither
+local function TickBox(r)
+    r.box = r:CreateTexture(nil, "BORDER")
+    r.tick = r:CreateTexture(nil, "ARTWORK")
+    r.tick:SetSize(20, 20)
+    r.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    local function Indent(x)
+        local game = Game()
+        r.box:SetSize(game and 20 or 14, game and 20 or 14)
+        r.box:ClearAllPoints()
+        r.box:SetPoint("LEFT", x + (game and 2 or 5), 0)
+        r.tick:ClearAllPoints()
+        r.tick:SetPoint("LEFT", x + 2, 0)
+    end
+    Skin(function(game)
+        if game then r.box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up") else r.box:SetColorTexture(1, 1, 1, 0.16) end
+        Indent(0)
+    end)
+    r.fold = FoldButton(r, function()
+        if not (r.row and r.row.group) then return end
+        ns.Fold(r.row.group)
+        ns.RefreshAll()
+    end)
+    r.DrawGroup = function(row)
+        local is = row.group ~= nil
+        r.text:SetPoint("LEFT", is and 26 + row.indent or 5, 0)
+        r.box:SetShown(is)
+        r.tick:SetShown(is and row.ticked == true)
+        -- faint when only some of the subgroups are on
+        r.tick:SetAlpha(row.partly and 0.35 or 1)
+        Indent(row.indent or 0)
+        r.fold:SetShown(is and row.subs == true)
+        if row.subs then r.fold.Draw(row.group.folded) end
+    end
+end
+
+-- Rows of groups to tick for a name
+function ns.TickRows(name, found)
+    local rows = {}
+    local indent = ns.HasSubgroups() and 14 or 0
+    for _, g in ipairs(ns.VisibleGroups()) do
+        local state = ns.TickState(name, g)
+        rows[#rows + 1] = {
+            text = ("%s (%d)"):format(g.name, ns.TreeSize(g)),
+            group = g,
+            subs = not g.parent and #ns.Subgroups(g) > 0,
+            indent = g.parent and indent * 2 or indent,
+            ticked = state ~= "none",
+            partly = state == "some",
+            count = ns.GroupStacks(g, found),
+            toggle = function() ns.Tick(name, g.id) end,
+        }
+    end
+    return rows
+end
+
+function ns.RefreshAll()
+    ns.RefreshPanel()
+    ns.RefreshGroups()
+    ns.RefreshSettings()
+    ns.RefreshQueue()
+end
+
+-- One of our own windows: dragged by its background, closed by Esc
+function ns.MakeWindow(name, text, width, height)
+    local win = CreateFrame("Frame", name, UIParent)
+    ns.CloseOnEsc(name)
+    win:Hide()
+    win:SetSize(width, height)
+    win:SetPoint("CENTER")
+    win:SetFrameStrata("DIALOG")
+    win:SetToplevel(true)
+    win:SetClampedToScreen(true)
+    win:EnableMouse(true)
+    win:SetMovable(true)
+    win:RegisterForDrag("LeftButton")
+    win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    win:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        self:SetUserPlaced(false)
+    end)
+    ns.BuildBack(win)
+    local top = CreateFrame("Frame", nil, win)
+    top:SetAllPoints()
+    top:SetFrameLevel(win:GetFrameLevel() + 30)
+    win.title = Text(top, "CENTER")
+    win.title:SetFontObject(GameFontNormal)
+    win.title:SetText(text)
+    win.close = ns.CornerButton(win, function() win:Hide() end)
+    win.close:SetFrameLevel(win:GetFrameLevel() + 40)
+    Skin(function(game)
+        win.title:ClearAllPoints()
+        if game then
+            win.title:SetPoint("TOP", win, "TOP", 0, -6)
+        else
+            win.title:SetPoint("TOPLEFT", win, "TOPLEFT", 10, -7)
+        end
+        win.DrawBack(false)
+        win.close.Draw("RedButton-Exit", "x")
+    end)
+    return win
+end
+
 -- for Inbox.lua, GroupsUI.lua and SettingsUI.lua
 ns.Skin, ns.Text, ns.Tip, ns.Button, ns.Bar = Skin, Text, Tip, Button, Bar
-ns.FillColor, ns.Border, ns.CheckButton = Fill, Border, CheckButton
+ns.FillColor, ns.Border, ns.CheckButton, ns.TickBox = Fill, Border, CheckButton, TickBox
 
 local function MakeRow(parent, i)
     local r = CreateFrame("Button", nil, parent)
@@ -267,29 +371,7 @@ local function MakeRow(parent, i)
     r.text:SetPoint("RIGHT", -22, 0)
     r.count = Text(r, "RIGHT")
     r.count:SetTextColor(0.4, 0.9, 0.4)
-    -- the box to tick, on the Groups page
-    r.box = r:CreateTexture(nil, "BORDER")
-    r.tick = r:CreateTexture(nil, "ARTWORK")
-    r.tick:SetSize(20, 20)
-    r.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    r.Indent = function(x)
-        local game = Game()
-        r.box:SetSize(game and 20 or 14, game and 20 or 14)
-        r.box:ClearAllPoints()
-        r.box:SetPoint("LEFT", x + (game and 2 or 5), 0)
-        r.tick:ClearAllPoints()
-        r.tick:SetPoint("LEFT", x + 2, 0)
-    end
-    Skin(function(game)
-        if game then r.box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up") else r.box:SetColorTexture(1, 1, 1, 0.16) end
-        r.Indent(0)
-    end)
-    r.fold = FoldButton(r, function()
-        if not (r.row and r.row.group) then return end
-        ns.Fold(r.row.group)
-        ns.RefreshPanel()
-        ns.RefreshGroups()
-    end)
+    TickBox(r)
     r.star = CreateFrame("Button", nil, r)
     r.star:SetSize(18, 18)
     r.star:SetPoint("RIGHT", -2, 0)
@@ -309,6 +391,7 @@ local function MakeRow(parent, i)
         if not row or row.header then return end
         if row.toggle then
             row.toggle()
+            ns.RefreshSettings()
         elseif button == "RightButton" then
             ns.Remove(row.kind, row.name)
             GameTooltip:Hide()
@@ -523,8 +606,8 @@ local function Build()
         ns.RefreshPanel()
         ns.RefreshSettings()
     end)
-    panel.keep:SetPoint("BOTTOMLEFT", LEFT, 60)
-    panel.keep:SetPoint("BOTTOMRIGHT", -RIGHT, 60)
+    panel.keep:SetPoint("BOTTOMLEFT", LEFT, 85)
+    panel.keep:SetPoint("BOTTOMRIGHT", -RIGHT, 85)
     Tip(panel.keep, "Keep the recipient", "The name stays after you send, and comes back the next time you open Send Mail.")
 
     local half = (WIDTH - LEFT - RIGHT) / 2
@@ -568,6 +651,16 @@ local function Build()
     panel.groups:SetWidth(half - 1)
     panel.groups:SetPoint("BOTTOMRIGHT", -RIGHT, 35)
     Tip(panel.groups, "Groups", "Choose which of your groups go to the name in the To field.")
+
+    panel.post = Button(body, "Post queue", function() ns.PostQueue() end)
+    panel.post:SetWidth(half - 1)
+    panel.post:SetPoint("BOTTOMLEFT", LEFT, 60)
+    Tip(panel.post, "Post queue", "Fills the mail from your queue, for the name in the To field or the next name that has something. You press Send for each mail, and then the next one is filled.")
+
+    panel.queue = Button(body, "Queue", function() ns.ToggleQueue() end)
+    panel.queue:SetWidth(half - 1)
+    panel.queue:SetPoint("BOTTOMRIGHT", -RIGHT, 60)
+    Tip(panel.queue, "Queue", "Things you have put together to mail later. /pm queue opens it anywhere.")
     ns.PlacePanel()
 end
 
@@ -581,20 +674,7 @@ end
 local function PageRows(to, found)
     if page == "groups" then
         local rows = { { header = to and "Groups for " .. to or "Groups" } }
-        local indent = ns.HasSubgroups() and 14 or 0
-        for _, g in ipairs(ns.VisibleGroups()) do
-            local state = ns.TickState(to, g)
-            rows[#rows + 1] = {
-                text = ("%s (%d)"):format(g.name, ns.TreeSize(g)),
-                group = g,
-                subs = not g.parent and #ns.Subgroups(g) > 0,
-                indent = g.parent and indent * 2 or indent,
-                ticked = state ~= "none",
-                partly = state == "some",
-                count = ns.GroupStacks(g, found),
-                toggle = function() ns.Tick(ns.Recipient(), g.id) end,
-            }
-        end
+        for _, row in ipairs(ns.TickRows(to, found)) do rows[#rows + 1] = row end
         return rows, #rows == 1 and "No groups yet. Press Edit groups to make one."
             or "Tick the groups you want. Fill mail adds everything in them. The ticks are remembered for each name. The green number is how many stacks you have."
     end
@@ -614,14 +694,7 @@ local function RefreshList()
         if row then
             local isName = row.name ~= nil
             f.text:SetText(row.header or row.name or row.text)
-            f.text:SetPoint("LEFT", row.toggle and 26 + row.indent or 5, 0)
-            f.box:SetShown(row.toggle ~= nil)
-            f.tick:SetShown(row.ticked == true)
-            -- faint when only some of the subgroups are on
-            f.tick:SetAlpha(row.partly and 0.35 or 1)
-            f.Indent(row.indent or 0)
-            f.fold:SetShown(row.subs == true)
-            if row.subs then f.fold.Draw(row.group.folded) end
+            f.DrawGroup(row)
             -- green: stacks in the bags for this group, or waiting for this name
             local n = row.count or (isName and ns.NameStacks(row.name, found)) or 0
             f.count:SetText(n > 0 and n or "")
@@ -664,6 +737,8 @@ function ns.RefreshPanel()
 
     panel.options.text:SetText(page == "list" and "Settings" or "Back")
     panel.add.text:SetText(page == "groups" and "Edit groups" or "Add favorite")
+    local queued = ns.QueueTotal(ns.BagItems())
+    panel.post.text:SetText(queued > 0 and ("Post queue (%d)"):format(queued) or "Post queue")
     panel.keep.Check(ns.db.keep)
     RefreshList()
 end

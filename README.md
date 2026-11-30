@@ -18,8 +18,10 @@ On the Groups page you tick the groups you want, and the ticks are remembered fo
 
 The first time you send to a name that isn't one of your characters, favorites or guild members, Send has to be pressed twice, so you get a chance to see a typo.
 
-`/pm` or the Settings button opens the settings. There you can change the clicks, turn off the warning, see the never-mail list, and switch between the game's own style and a flat modern one.
+The queue is for things you want to mail later. `/pm queue` opens it anywhere: choose a name, then use the same clicks in your bags, drag items in, or press From groups. At a mailbox, Post queue fills the mail for the name in the To field, or the next name with something queued. You press Send for each mail. Items leave the queue when they are sent. Each of your characters has its own queue.
 
-On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Click the arrow again to stop.
+`/pm` or the Settings button opens the settings. There you can change the clicks, turn off the warning, see the never-mail list, choose the groups for each name away from a mailbox, and switch between the game's own style and a flat modern one.
+
+On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Above the mails you see how much gold is in them. Click the arrow again to stop.
 
 Drag the list to move it. `/pm reset` puts it back.

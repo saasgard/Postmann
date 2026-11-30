@@ -58,6 +58,10 @@ end
 function CreateFrame() return obj() end
 C_Timer = { After = function(d, f) timers[#timers + 1] = { clock + d, f } end }
 function HasSendMailItem(i) return mail[i] ~= nil end
+function GetSendMailItem(i)
+    local p = mail[i]
+    if p then return "n", bags[p[1]][p[2]].itemID end
+end
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
 function GetTime() return clock end
 -- items 7 and 9 are cloth, 8 is leather, 10 is leather armor
@@ -199,7 +203,7 @@ local function fresh(db)
     HandleModifiedItemClick = function() end
     PostmannDB = db
     ns = {}
-    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Attach", "Panel", "Inbox", "GroupsUI", "SettingsUI" }) do
+    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Panel", "Inbox", "GroupsUI", "SettingsUI", "QueueUI" }) do
         assert(loadfile(DIR .. "/" .. f .. ".lua"))("Postmann", ns)
     end
     fire("ADDON_LOADED", "Postmann")
@@ -233,6 +237,29 @@ local function test(name, f)
     for _, s in ipairs(out) do io.write("   " .. s .. "\n") end
 end
 
+local function fill()
+    inbox = {
+        { subject = "Auction successful: Wool", invoice = "seller", money = 12345 },
+        { subject = "Auction won: Silk", invoice = "buyer", items = { 1 } },
+        { subject = "Auction cancelled: Linen (20)", items = { 2 } },
+        { subject = "Auction expired (Iron)", items = { 3 } },
+        { subject = "hello", items = { 4, 5 }, money = 200, letter = true },
+        { subject = "cod", items = { 6 }, cod = 100 },
+        { subject = "gm", items = { 7 }, gm = true },
+        { subject = "Auction successful: Ore", money = 100 },
+        { subject = "text only" },
+        { subject = "pending", invoice = "seller_temp_invoice" },
+    }
+end
+local function same(n, subject, item)
+    for i = 1, n do inbox[i] = { subject = subject, items = { item } } end
+end
+local function openInbox() InboxFrame:Show() end
+local function left()
+    local l = {}
+    for _, m in ipairs(inbox) do l[#l + 1] = m.subject end
+    return table.concat(l, "|")
+end
 test("two-part name", function()
     eq(ns.me, "Brave Miller")
     eq(ns.Clean("  Perry   Porter "), "Perry Porter")
@@ -480,21 +507,22 @@ test("settings window and the never-mail list", function()
     SlashCmdList.POSTMANN("")
     local w = ns.settingsWindow
     eq(w:IsShown(), true)
-    eq(w.neverTitle:GetText(), "Never mail (0)")
+    w.tabs.never._s.OnClick()
+    eq(w.tabs.never.text:GetText(), "Never mail (0)")
     neverClick(0, 1)
-    eq(w.neverTitle:GetText(), "Never mail (1)")
-    eq(ns.neverRows[1].text:GetText(), "link")
+    eq(w.tabs.never.text:GetText(), "Never mail (1)")
+    eq(ns.settingsRows[1].text:GetText(), "link")
     -- the other clicks do nothing here
     click(0, 1) kindClick(0, 1) advance(3)
     eq(count(), 0) eq(#used, 0)
-    ns.neverRows[1]._s.OnClick(ns.neverRows[1], "LeftButton")
+    ns.settingsRows[1]._s.OnClick(ns.settingsRows[1], "LeftButton")
     eq(ns.db.never[7], "link")
-    ns.neverRows[1]._s.OnClick(ns.neverRows[1], "RightButton")
+    ns.settingsRows[1]._s.OnClick(ns.settingsRows[1], "RightButton")
     eq(next(ns.db.never), nil)
-    eq(ns.neverRows[1]:IsShown(), false)
+    eq(ns.settingsRows[1]:IsShown(), false)
     for i = 1, 30 do ns.db.never[i] = "Item " .. i end
     ns.RefreshSettings()
-    eq(w.neverTitle:GetText(), "Never mail (30)")
+    eq(w.tabs.never.text:GetText(), "Never mail (30)")
     w.close._s.OnClick()
     eq(ns.SettingsShown(), false)
     SlashCmdList.POSTMANN("settings")
@@ -1121,6 +1149,270 @@ test("subgroups in the panel", function()
     rows[2]._s.OnClick(rows[2], "LeftButton")
     eq(ns.IsTicked("X Y", a.id), false) eq(ns.IsTicked("X Y", b.id), false)
 end)
+test("names and their groups in the settings", function()
+    local lw, a, b = tree()
+    local c = ns.NewGroup("Cloth")
+    ns.AddToGroup(c, 7)
+    stacks(3, 7)
+    ns.ToggleFavorite("Perry Porter")
+    ns.db.chars["Maple Hess"] = { class = "MAGE", faction = "Alliance" }
+    ns.Tick("Old Friend", c.id)
+    ns.Tick("Perry Porter", lw.id)
+    SlashCmdList.POSTMANN("")
+    local rows = ns.settingsRows
+    local function texts()
+        local t = {}
+        for _, r in ipairs(rows) do
+            if r:IsShown() then t[#t + 1] = r.text:GetText() .. ":" .. tostring(r.count:GetText()) end
+        end
+        return table.concat(t, "|")
+    end
+    eq(texts(), "Favorites:|Perry Porter:2|My characters:|Maple Hess:|Others with groups:|old friend:1|Other:|When the To field is empty:")
+    -- headers do nothing
+    rows[1]._s.OnClick(rows[1], "LeftButton")
+    eq(rows[1].text:GetText(), "Favorites")
+    rows[4]._s.OnClick(rows[4], "LeftButton")
+    eq(texts(), "< All names:|Maple Hess:|Cloth (1):3|Leatherworking (2):|Crafted (2):|Leather (1):")
+    eq(rows[3].box:IsShown(), true) eq(rows[1].box:IsShown(), false)
+    rows[3]._s.OnClick(rows[3], "LeftButton")
+    rows[6]._s.OnClick(rows[6], "LeftButton")
+    eq(ns.IsTicked("Maple Hess", c.id), true) eq(ns.IsTicked("Maple Hess", a.id), true) eq(ns.IsTicked("Maple Hess", b.id), false)
+    eq(rows[3].tick:IsShown(), true)
+    rows[4].fold._s.OnClick()
+    eq(rows[5]:IsShown(), false)
+    rows[1]._s.OnClick(rows[1], "LeftButton")
+    eq(rows[4].count:GetText(), 2)
+    -- no name
+    rows[8]._s.OnClick(rows[8], "LeftButton")
+    rows[3]._s.OnClick(rows[3], "LeftButton")
+    eq(ns.IsTicked(nil, c.id), true)
+    -- a name that is in no list
+    rows[1]._s.OnClick(rows[1], "LeftButton")
+    rows[6]._s.OnClick(rows[6], "LeftButton")
+    rows[3]._s.OnClick(rows[3], "LeftButton")
+    eq(ns.db.active["old friend"], nil)
+    -- opens at the names again
+    SlashCmdList.POSTMANN("") SlashCmdList.POSTMANN("")
+    eq(rows[1].text:GetText(), "Favorites")
+    ns.db.skin = "modern"
+    ns.ApplySkin()
+end)
+test("the panel and the settings follow each other", function()
+    local c = ns.NewGroup("Cloth")
+    ns.AddToGroup(c, 7)
+    ns.ToggleFavorite("Perry Porter")
+    open() write("Perry Porter")
+    ns.panel.groups._s.OnClick()
+    ns.ToggleSettings()
+    ns.settingsRows[2]._s.OnClick(ns.settingsRows[2], "LeftButton")
+    ns.settingsRows[3]._s.OnClick(ns.settingsRows[3], "LeftButton")
+    eq(ns.rowFrames[2].tick:IsShown(), true)
+    ns.rowFrames[2]._s.OnClick(ns.rowFrames[2], "LeftButton")
+    eq(ns.settingsRows[3].tick:IsShown(), false)
+    ns.ToggleGroups()
+    ns.groupsWindow.new._s.OnClick()
+    eq(ns.settingsRows[4].text:GetText(), "New group (0)")
+end)
+test("gold in the inbox", function()
+    fill()
+    openInbox()
+    local g = ns.inboxGold
+    eq(g:IsShown(), true)
+    eq(ns.MailGold(), 12345 + 200 + 100)
+    eq(g.text:GetText(), "Gold in the mail: |cffffffff1g 26s 45c|r")
+    ns.InboxStart("sold") advance(10)
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    advance(0.1)
+    eq(g.text:GetText(), "Gold in the mail: |cffffffff2s|r")
+    LATER = 30
+    GetMoneyString = function(v) return "<" .. v .. ">" end
+    InboxTooMuchMail = obj()
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    advance(0.1)
+    eq(g.text:GetText(), "Gold in the mail: |cffffffff<200>|r (30 more mails waiting)")
+    GetMoneyString, InboxTooMuchMail = nil, nil
+    inbox = {}
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    advance(0.1)
+    eq(g.text:GetText(), "")
+    InboxFrame:Hide()
+    eq(g:IsShown(), false)
+end)
+local function queued(name)
+    local q, t = ns.QueueFor(name), {}
+    for id in pairs(q and q.items or {}) do t[#t + 1] = id end
+    table.sort(t)
+    return table.concat(t, ",")
+end
+test("queue: away from a mailbox", function()
+    stacks(3, 7) stacks(2, 9, 3) stacks(4, 8, 5)
+    bags[0][4].isBound = true
+    ns.ToggleFavorite("Perry Porter")
+    click(0, 1)
+    eq(#ns.Queues(), 0, "the window is closed")
+    SlashCmdList.POSTMANN("queue")
+    click(0, 1)
+    eq(said("choose a name in the queue first"), true)
+    ns.queueNames[2]._s.OnClick(ns.queueNames[2], "LeftButton")
+    click(0, 1)
+    eq(queued("perry porter"), "7")
+    -- a category takes what is in the bags and can be mailed
+    kindClick(0, 1)
+    eq(queued("Perry Porter"), "7,9")
+    eq(#used, 0) eq(count(), 0)
+    eq(ns.queueNames[2].count:GetText(), 4)
+    eq(ns.queueItems[1].text:GetText(), "Item 9")
+    ns.queueItems[1]._s.OnClick(ns.queueItems[1], "LeftButton")
+    ns.queueItems[1]._s.OnClick(ns.queueItems[1], "RightButton")
+    eq(queued("Perry Porter"), "7")
+    neverClick(0, 6)
+    click(0, 6)
+    eq(queued("Perry Porter"), "7", "never mail")
+    -- drag in
+    HELD = 9
+    ns.queueNames[2]._s.OnReceiveDrag(ns.queueNames[2])
+    eq(queued("Perry Porter"), "7,9")
+    HELD = nil
+    -- a new name
+    local w = ns.queueWindow
+    w.name:SetText("New  Person")
+    w.name._s.OnEnterPressed(w.name)
+    eq(ns.IsFavorite("New Person"), true)
+    w.name:SetText("Brave Miller")
+    w.name._s.OnEnterPressed(w.name)
+    eq(ns.IsFavorite("Brave Miller"), false, "not yourself")
+    click(0, 1)
+    eq(queued("New Person"), "7")
+    -- clear asks first
+    w.clear._s.OnClick()
+    eq(queued("New Person"), "7")
+    advance(4)
+    w.clear._s.OnClick() w.clear._s.OnClick()
+    eq(ns.QueueFor("New Person"), nil)
+    -- one window at a time
+    ns.ToggleGroups()
+    eq(w:IsShown(), false)
+    ns.ToggleQueue()
+    eq(ns.groupsWindow:IsShown(), false)
+    w.post._s.OnClick()
+    eq(said("open Send Mail at a mailbox first"), true)
+end)
+test("queue: from groups", function()
+    stacks(3, 7) stacks(2, 8, 3)
+    local g = ns.NewGroup("G")
+    ns.AddToGroup(g, 7) ns.AddToGroup(g, 10)
+    ns.ToggleFavorite("Perry Porter")
+    ns.ToggleQueue()
+    ns.queueNames[2]._s.OnClick(ns.queueNames[2], "LeftButton")
+    ns.queueWindow.fromGroups._s.OnClick()
+    eq(said("no groups are ticked for Perry Porter"), true)
+    ns.Tick("Perry Porter", g.id)
+    ns.queueWindow.fromGroups._s.OnClick()
+    eq(queued("Perry Porter"), "7")
+end)
+test("queue: posted name by name, cleared as it posts", function()
+    stacks(15, 7) stacks(2, 8, 15) stacks(1, 10, 17)
+    ns.QueueAdd("Abe First", 7) ns.QueueAdd("Abe First", 8)
+    ns.QueueAdd("Zed Last", 10) ns.QueueAdd("Zed Last", 55)
+    open()
+    eq(ns.panel.post.text:GetText(), "Post queue (18)")
+    ns.panel.post._s.OnClick()
+    advance(3)
+    eq(to(), "Abe First") eq(count(), 12)
+    eq(queued("Abe First"), "7,8", "nothing is sent yet")
+    send() advance(3)
+    eq(count(), 5) eq(to(), "Abe First")
+    eq(queued("Abe First"), "7,8", "three stacks of 7 were left")
+    send() advance(3)
+    eq(ns.QueueFor("Abe First"), nil)
+    eq(to(), "Zed Last") eq(count(), 1)
+    send() advance(3)
+    eq(queued("Zed Last"), "55", "not in the bags")
+    eq(count(), 0)
+    eq(said("nothing more of the queue is in your bags"), true)
+end)
+test("queue: done message and empty queue", function()
+    stacks(1, 7) open()
+    ns.panel.post._s.OnClick()
+    eq(said("the queue is empty"), true)
+    ns.QueueAdd("A B", 7)
+    ns.PostQueue() advance(2)
+    send() advance(3)
+    eq(#ns.Queues(), 0)
+    eq(said("the queue is posted"), true)
+end)
+test("queue: the name in the To field comes first", function()
+    stacks(1, 7) stacks(1, 8, 1)
+    ns.QueueAdd("A B", 7) ns.QueueAdd("Y Z", 8)
+    open() write("y z")
+    ns.PostQueue() advance(2)
+    eq(to(), "y z") eq(count(), 1) eq(bags[mail[1][1]][mail[1][2]].itemID, 8)
+end)
+test("queue: never mixes with a mail to someone else", function()
+    stacks(1, 7) stacks(1, 8, 1)
+    ns.QueueAdd("A B", 8)
+    open() write("Some One") click(0, 1) advance(2)
+    ns.PostQueue() advance(2)
+    eq(to(), "Some One") eq(count(), 1)
+    eq(said("has items already"), true)
+    -- and with no name
+    write("")
+    ns.PostQueue() advance(2)
+    eq(to(), "") eq(count(), 1)
+end)
+test("queue: a mail by hand clears too, a failed one does not", function()
+    stacks(1, 7)
+    ns.QueueAdd("A B", 7)
+    open() write("A B") click(0, 1) advance(2)
+    SendMail(to(), "s", "b")
+    fire("MAIL_FAILED")
+    fire("MAIL_SEND_SUCCESS")
+    eq(queued("A B"), "7")
+    send() advance(2)
+    eq(ns.QueueFor("A B"), nil)
+end)
+test("queue: sent to someone else it stays", function()
+    stacks(1, 7) stacks(1, 8, 1)
+    ns.QueueAdd("A B", 7) ns.QueueAdd("C D", 8)
+    open()
+    ns.PostQueue() advance(2)
+    write("X Y")
+    send() advance(3)
+    eq(queued("A B"), "7")
+    eq(count(), 0, "does not go on")
+end)
+test("queue: another name written meanwhile stops it", function()
+    stacks(1, 7) stacks(1, 8, 1)
+    ns.QueueAdd("A B", 7) ns.QueueAdd("C D", 8)
+    open()
+    ns.PostQueue() advance(2)
+    send() advance(0.2)
+    write("X Y")
+    advance(3)
+    eq(to(), "X Y") eq(count(), 0)
+end)
+test("queue: closing the mailbox stops it", function()
+    stacks(1, 7) stacks(1, 8, 1)
+    ns.QueueAdd("A B", 7) ns.QueueAdd("C D", 8)
+    open()
+    ns.PostQueue() advance(2)
+    send()
+    SendMailFrame:Hide()
+    advance(3)
+    eq(#used, 0) eq(queued("C D"), "8")
+end)
+test("queue: each character its own, and repair", function()
+    ns.QueueAdd("A B", 7)
+    local db = PostmannDB
+    db.queue["Bad One"] = 5
+    db.queue["Other Me"] = { ["x"] = { name = "X Y", items = { ["8"] = "Hide", bad = 1 } }, ["e"] = { name = "E", items = {} }, z = 3 }
+    fresh(db)
+    eq(queued("A B"), "7")
+    eq(db.queue["Bad One"], nil) eq(db.queue["Other Me"]["x y"].items[8], "Hide") eq(db.queue["Other Me"].e, nil)
+    ME, ME2 = "Other", "Me"
+    fire("PLAYER_LOGIN")
+    eq(queued("A B"), "") eq(queued("X Y"), "8")
+end)
 test("Esc closes the windows", function()
     ns.ToggleGroups()
     ns.ToggleGroups()
@@ -1404,29 +1696,6 @@ test("broken settings", function()
     eq(#ns.Rows(), 0)
 end)
 
-local function fill()
-    inbox = {
-        { subject = "Auction successful: Wool", invoice = "seller", money = 12345 },
-        { subject = "Auction won: Silk", invoice = "buyer", items = { 1 } },
-        { subject = "Auction cancelled: Linen (20)", items = { 2 } },
-        { subject = "Auction expired (Iron)", items = { 3 } },
-        { subject = "hello", items = { 4, 5 }, money = 200, letter = true },
-        { subject = "cod", items = { 6 }, cod = 100 },
-        { subject = "gm", items = { 7 }, gm = true },
-        { subject = "Auction successful: Ore", money = 100 },
-        { subject = "text only" },
-        { subject = "pending", invoice = "seller_temp_invoice" },
-    }
-end
-local function same(n, subject, item)
-    for i = 1, n do inbox[i] = { subject = subject, items = { item } } end
-end
-local function openInbox() InboxFrame:Show() end
-local function left()
-    local l = {}
-    for _, m in ipairs(inbox) do l[#l + 1] = m.subject end
-    return table.concat(l, "|")
-end
 test("kinds of mail", function()
     fill()
     local n = ns.CountMail()

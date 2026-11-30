@@ -372,6 +372,38 @@ function ns.Tick(name, id)
     if next(ticked) == nil then ns.db.active[key] = nil end
 end
 
+-- How many of the groups with items in them are ticked for a name
+function ns.TickCount(name)
+    local n = 0
+    for _, g in ipairs(ns.db.groups) do
+        if next(g.items) ~= nil and ns.IsTicked(name, g.id) then n = n + 1 end
+    end
+    return n
+end
+
+-- Everyone groups can be ticked for: the list of recipients, others that have ticks, and no name.
+-- Rows: { header = } or { text =, name = (nil: no name), class = }
+function ns.NameRows()
+    local rows, seen = {}, {}
+    for _, row in ipairs(ns.Rows()) do
+        rows[#rows + 1] = row.header and { header = row.header } or { text = row.name, name = row.name, class = row.class }
+        if row.name then seen[ns.Key(row.name)] = true end
+    end
+    local other = {}
+    for key in pairs(ns.db.active) do
+        if key ~= "" and not seen[key] then other[#other + 1] = key end
+    end
+    table.sort(other)
+    if #other > 0 then rows[#rows + 1] = { header = "Others with groups" } end
+    for _, key in ipairs(other) do
+        local name = ns.Known(key)
+        rows[#rows + 1] = { text = name, name = name }
+    end
+    rows[#rows + 1] = { header = "Other" }
+    rows[#rows + 1] = { text = "When the To field is empty", none = true }
+    return rows
+end
+
 -- The Fill mail button
 function ns.Fill()
     local name = ns.Recipient()

@@ -67,7 +67,7 @@ function ns.Load()
         if db[k] == nil then db[k] = v end
     end
     db.click = nil   -- one click for everything, up to 0.2
-    for _, k in ipairs({ "favorites", "chars", "recent", "last", "known", "never", "groups", "active" }) do
+    for _, k in ipairs({ "favorites", "chars", "recent", "last", "known", "never", "groups", "active", "queue" }) do
         if type(db[k]) ~= "table" then db[k] = {} end
     end
     ns.db = db
@@ -76,6 +76,7 @@ function ns.Load()
     end
     ns.MoveRules()
     ns.RepairGroups()
+    ns.RepairQueue()
 end
 
 function ns.Click(key)
@@ -236,6 +237,7 @@ end
 function ns.OnSendMail(target)
     ns.sending = ns.Clean(target)
     ns.sendingReply = SendMailFrame ~= nil and SendMailFrame.sendMode == "reply"
+    ns.QueueSending(ns.sending)
 end
 
 function ns.OnSent()
@@ -246,9 +248,12 @@ function ns.OnSent()
     ns.LearnName(name)
     name = ns.Known(name)
     if not reply and ns.me then ns.db.last[ns.me] = name end
+    ns.QueueSent(name)
     ns.RefreshPanel()
+    ns.RefreshQueue()
     if reply then return end
     local more = ns.AttachSent(name)
+    ns.QueueGoOn(name, more)
     -- the game empties the field on this same event, so wait until it is done
     C_Timer.After(0, function()
         if more or ns.db.keep then ns.Restore(name) end
@@ -265,6 +270,7 @@ function ns.OnSendTabHidden()
     ns.ResetGuard()
     ns.ShowPanel(false)
     ns.AttachStop()
+    ns.QueueStop()
 end
 
 ---------------------------------------------------------------------------
@@ -302,6 +308,7 @@ events:SetScript("OnEvent", function(_, event, arg1, arg2)
         ns.OnSent()
     elseif event == "MAIL_FAILED" then
         ns.sending = nil
+        ns.QueueFailed()
     elseif arg1 == ADDON then
         ns.Print(("the game blocked %s. Please report this."):format(tostring(arg2)))
     end
@@ -316,8 +323,10 @@ SlashCmdList.POSTMANN = function(msg)
         ns.Print("the list is back beside the mail window.")
     elseif ns.Key(msg) == "groups" then
         ns.ToggleGroups()
+    elseif ns.Key(msg) == "queue" then
+        ns.ToggleQueue()
     elseif ns.Clean(msg) and ns.Key(msg) ~= "settings" then
-        ns.Print("/pm opens the settings, /pm groups opens your groups, /pm reset moves the list back beside the mail window.")
+        ns.Print("/pm opens the settings, /pm groups opens your groups, /pm queue opens the queue, /pm reset moves the list back beside the mail window.")
     else
         ns.ToggleSettings()
     end

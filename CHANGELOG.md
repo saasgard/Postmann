@@ -2,7 +2,10 @@
 
 - Subgroups: put groups under another group, for example Leather and Crafted under Leatherworking. Press New sub, or drag a group onto another one. Ticking a group ticks its subgroups too, and you can tick them one by one.
 - Exporting a group takes its subgroups along, and importing makes them again.
-- A settings window with the never-mail list, opened with `/pm` or the Settings button. `/pm groups` opens the groups window.
+- A queue: choose a name and put things in it away from a mailbox (`/pm queue`). At the mailbox, Post queue fills the mails one after the other, and items leave the queue when they are sent.
+- A settings window with the never-mail list, opened with `/pm` or the Settings button. `/pm groups` opens the groups window and `/pm queue` the queue.
+- The settings window also shows every name with its groups, so you can change them away from a mailbox.
+- The Inbox tab shows how much gold is in your mail.
 - Esc closes the groups window, the settings and the Open All menu.
 
 # Postmann 1.0.0

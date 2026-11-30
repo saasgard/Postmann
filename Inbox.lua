@@ -1,6 +1,7 @@
 -- Postmann - Inbox.lua
 -- A pull-down beside the game's Open All button: All Sold, All Bought, All Cancelled, All Expired, All Other.
 -- Takes money and items one at a time, the way the game's own Open All does. COD and GM mail are left alone.
+-- Above the list it shows how much gold is in the mail.
 
 local ADDON, ns = ...
 
@@ -65,6 +66,17 @@ function ns.CountMail()
         if kind then n[kind] = (n[kind] or 0) + 1 end
     end
     return n
+end
+
+-- All the money in the mails the game has loaded, and how many more are waiting
+function ns.MailGold()
+    local num, total = GetInboxNumItems()
+    local sum = 0
+    for i = 1, num or 0 do
+        local _, _, _, _, money = GetInboxHeaderInfo(i)
+        if not ns.IsSecret(money) and type(money) == "number" then sum = sum + money end
+    end
+    return sum, math.max(0, (total or 0) - (num or 0))
 end
 
 ---------------------------------------------------------------------------
@@ -317,7 +329,42 @@ local function Build()
     ns.DrawInbox()
 end
 
+-- The gold, on its own frame over the empty bar above the mails
+local gold
+
+local function DrawGold()
+    if not (gold and gold:IsShown()) then return end
+    local sum, more = ns.MailGold()
+    if sum == 0 then return gold.text:SetText("") end
+    local money = GetMoneyString and GetMoneyString(sum, true) or ns.Coins(sum)
+    gold.text:SetText("Gold in the mail: |cffffffff" .. money .. "|r"
+        .. (more > 0 and (" (%d more mails waiting)"):format(more) or ""))
+    -- the game writes in the same bar when the inbox is too full
+    local crowded = InboxTooMuchMail and InboxTooMuchMail:IsShown()
+    gold:ClearAllPoints()
+    gold:SetPoint("CENTER", MailFrame, "TOP", crowded and 0 or 20, crowded and -53 or -40)
+end
+
+local function ShowGold(show)
+    if show and not gold then
+        gold = CreateFrame("Frame", nil, UIParent)
+        ns.inboxGold = gold
+        gold:SetSize(260, 16)
+        gold:SetFrameStrata("HIGH")
+        gold:EnableMouse(false)
+        gold.text = ns.Text(gold, "CENTER")
+        gold.text:SetPoint("CENTER")
+        gold.text:SetFontObject(GameFontNormalSmall)
+        gold:RegisterEvent("MAIL_INBOX_UPDATE")
+        -- after the game's own frame has had the same event
+        gold:SetScript("OnEvent", function() C_Timer.After(0, DrawGold) end)
+    end
+    if gold then gold:SetShown(show) end
+    DrawGold()
+end
+
 function ns.ShowInbox(show)
+    ShowGold(show)
     if not show then
         CloseMenu()
         if arrow then arrow:Hide() end
