@@ -1,3 +1,9 @@
+# Postmann 1.2.0
+
+- Every mail in the inbox has a box to tick. The arrow beside Open All can open the ticked mail or send it back. Shift-click a box to tick the whole page. Only mail from players can be returned.
+- Above the mails you see how many there are, and when the inbox is full, how many are shown and how many are waiting.
+- The boxes can be turned off in Settings.
+
 # Postmann 1.1.1
 
 - Minimized, the list is a tab on the side of the mail window instead of a bar. Click it to open the list again.

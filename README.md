@@ -22,6 +22,8 @@ The queue is for things you want to mail later. `/pm queue` opens it anywhere: c
 
 `/pm` or the Settings button opens the settings. There you can change the clicks, turn off the warning, see the never-mail list, choose the groups for each name away from a mailbox, and switch between the game's own style and a flat modern one.
 
-On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Above the mails you see how much gold is in them. Click the arrow again to stop.
+On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Above the mails you see how many there are and how much gold is in them. When the inbox is full it also says how many are shown and how many are still waiting on the server. Click the arrow again to stop.
+
+Each mail in the inbox has a box to tick. The same arrow then opens the ticked mail, returns it to the sender, or unticks it all. Shift-click a box to tick or untick the whole page. Only mail from players can be returned, not mail from the auction house. COD and GM mail is never opened. You can turn the boxes off in the settings.
 
 Drag the list to move it. `/pm reset` puts it back.

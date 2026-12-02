@@ -13,7 +13,7 @@ ns.CLICKS = {
     { key = "ctrlalt", label = "Ctrl + Alt + right-click", ctrl = true, alt = true },
 }
 
-local DEFAULTS = { keep = true, warn = true, skin = "game", clickItem = "alt", clickKind = "ctrl" }
+local DEFAULTS = { keep = true, warn = true, inboxTicks = true, skin = "game", clickItem = "alt", clickKind = "ctrl" }
 
 function ns.Print(msg) print("|cffffd100Postmann:|r " .. msg) end
 

@@ -80,6 +80,15 @@ local function BuildSettings(f)
     win.warn = Toggle("warn", "Warn about new names",
         "The first time you send to a name, Send has to be pressed twice. Your characters, favorites and guild are never new.",
         function() ns.RefreshGuard() end)
+    y = y - 8
+
+    Section("Inbox")
+    win.ticks = Toggle("inboxTicks", "Tick boxes on the mail",
+        "A box on each mail. Open or return the ticked mail from the arrow beside Open All.",
+        function()
+            if not ns.db.inboxTicks then ns.UntickAll() end
+            ns.RedrawInbox()
+        end)
     y = y - 10
 
     win.groups = Place(ns.Button(f, "Edit groups", function() ns.ToggleGroups() end), 25)
@@ -182,6 +191,7 @@ function Refresh()
     end
     win.keep.Check(ns.db.keep)
     win.warn.Check(ns.db.warn)
+    win.ticks.Check(ns.db.inboxTicks)
     local never = ns.NeverRows()
     win.tabs.never.text:SetText(("Never mail (%d)"):format(#never))
     local list, help

@@ -36,7 +36,7 @@ mt.__index = function(_, k)
     if type(k) == "string" and k:match("^%u") then return function() end end
 end
 
-local ns, clock, timers, out, bags, mail, used, conjured, inbox, taken, refuse, asked
+local ns, clock, timers, out, bags, mail, used, conjured, inbox, taken, refuse, asked, sentBack
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 UIParent, GameTooltip = obj(), obj()
 SlashCmdList = {}
@@ -95,7 +95,8 @@ C_Mail = { SetOpeningAll = function(v) OPENING = v end, IsCommandPending = funct
 function GetInboxNumItems() return #inbox, #inbox + (LATER or 0) end
 function GetInboxHeaderInfo(i)
     local m = inbox[i]
-    return nil, nil, "x", m.subject, m.money or 0, m.cod or 0, 30, m.items and #m.items > 0 and #m.items or nil,
+    return nil, nil, m.from or "x", m.subject, m.money or 0, m.cod or 0, (m.days or 30) - clock / 86400,
+        m.items and #m.items > 0 and #m.items or nil,
         nil, nil, nil, nil, m.gm
 end
 function GetInboxInvoiceInfo(i) return inbox[i].invoice end
@@ -118,6 +119,14 @@ local function server(i, f)
     end)
 end
 function TakeInboxMoney(i) server(i, function(m) m.money = 0 end) end
+-- auction and returned mail can only be deleted
+function InboxItemCanDelete(i) return inbox[i].invoice ~= nil or inbox[i].returned == true end
+function ReturnInboxItem(i)
+    server(i, function(m)
+        m.money, m.items, m.letter = 0, {}, nil
+        sentBack[#sentBack + 1] = m.subject
+    end)
+end
 function TakeInboxItem(i, s)
     server(i, function(m)
         if m.items[s] == refuse then
@@ -194,6 +203,13 @@ local function fresh(db)
     asked, HELD = {}, nil
     inbox, taken, refuse, PENDING, SILENT, FREE, LATER, OPENING = {}, 0, nil, false, false, 50, 0, false
     InboxFrame, OpenAllMail = obj(), obj()
+    sentBack = {}
+    -- the game's seven rows of mail
+    for i = 1, 7 do
+        _G["MailItem" .. i] = obj()
+        _G["MailItem" .. i .. "Button"] = obj()
+        _G["MailItem" .. i .. "Button"].index = i
+    end
     InboxFrame._shown, OpenAllMail.on = false, true
     OpenAllMail.IsEnabled = function(self) return self.on end
     MailFrame, SendMailFrame, SendMailNameEditBox = obj(), obj(), obj()
@@ -1213,28 +1229,112 @@ test("the panel and the settings follow each other", function()
     ns.groupsWindow.new._s.OnClick()
     eq(ns.settingsRows[4].text:GetText(), "New group (0)")
 end)
+local function box(i) return ns.mailBoxes[i] end
+local function tickBox(i) box(i)._s.OnClick(box(i)) end
+test("tick mail and open it", function()
+    fill()
+    openInbox()
+    eq(box(1):IsShown(), true) eq(box(1).check:IsShown(), false)
+    tickBox(1) tickBox(5)
+    eq(box(1).check:IsShown(), true) eq(box(5).check:IsShown(), true) eq(box(2).check:IsShown(), false)
+    eq(ns.InboxLine(), "|cffffffff10|r mails    |cffffffff2|r ticked    Gold: |cffffffff1g 26s 45c|r")
+    local all, open, back = ns.TickedCounts()
+    eq(all, 2) eq(open, 2) eq(back, 1)
+    ns.InboxTicked("open") advance(20)
+    eq(left(), "Auction won: Silk|Auction cancelled: Linen (20)|Auction expired (Iron)|hello|cod|gm|Auction successful: Ore|text only|pending")
+    eq(inbox[4].money, 0) eq(#inbox[4].items, 0)
+    eq(inbox[1].items[1], 1, "not ticked, not opened")
+    eq(#ns.TickedMails(), 0, "done, so unticked")
+    assert(said("Open ticked: 2 mails opened, 1g 25s 45c."))
+end)
+test("a ticked mail keeps its tick when the list moves", function()
+    fill()
+    openInbox()
+    tickBox(3)
+    ns.InboxStart("sold") advance(20)
+    eq(inbox[2].subject, "Auction cancelled: Linen (20)")
+    eq(ns.TickedMails()[1], 2)
+    -- two alike mails: only the one ticked
+    inbox = { { subject = "same", items = { 1 } }, { subject = "same", items = { 1 }, days = 20 } }
+    ns.UntickAll()
+    tickBox(2)
+    eq(ns.MailTicked(1), false) eq(ns.MailTicked(2), true)
+    advance(3600)
+    eq(ns.MailTicked(2), true, "an hour later")
+end)
+test("return ticked mail", function()
+    inbox = {
+        { subject = "Auction successful: Wool", invoice = "seller", money = 5 },
+        { subject = "gift", from = "Perry Porter", items = { 4 } },
+        { subject = "back to you", from = "Maple Hess", items = { 3 }, returned = true },
+        { subject = "letter", from = "Maple Hess", letter = true },
+    }
+    openInbox()
+    for i = 1, 4 do tickBox(i) end
+    local all, _, back = ns.TickedCounts()
+    eq(all, 4) eq(back, 2)
+    ns.InboxTicked("return") advance(10)
+    eq(table.concat(sentBack, "|"), "gift|letter")
+    eq(left(), "Auction successful: Wool|back to you")
+    eq(#ns.TickedMails(), 2, "the ones that could not go back stay ticked")
+    assert(said("Return ticked: 2 mails returned. 2 could not be returned, only mail from players can."))
+    ns.UntickAll()
+    ns.InboxTicked("return")
+    assert(said("no mail is ticked."))
+end)
+test("shift-click ticks the page, the setting hides the boxes", function()
+    fill()
+    openInbox()
+    SHIFT = true
+    tickBox(2)
+    SHIFT = false
+    eq(#ns.TickedMails(), 7)
+    _G.MailItem7Button:Hide()
+    ns.RedrawInbox()
+    eq(box(7):IsShown(), false)
+    ns.inboxArrow._s.OnClick()
+    local rows = ns.inboxMenu.rows
+    eq(rows[6].text:GetText(), "Open ticked") eq(rows[6].count:GetText(), 5)
+    eq(rows[7].count:GetText(), 5) eq(rows[8].count:GetText(), 7)
+    rows[8]._s.OnClick()
+    eq(#ns.TickedMails(), 0)
+    tickBox(1)
+    ns.ToggleSettings()
+    ns.settingsWindow.ticks._s.OnClick()
+    eq(ns.db.inboxTicks, false)
+    eq(box(1):IsShown(), false) eq(#ns.TickedMails(), 0)
+    ns.inboxArrow._s.OnClick()
+    eq(ns.inboxMenu.rows[6]:IsShown(), false)
+end)
+test("ticks are forgotten when the mailbox closes", function()
+    fill()
+    openInbox()
+    tickBox(1)
+    ns.inboxEvents._s.OnEvent(nil, "MAIL_CLOSED")
+    eq(#ns.TickedMails(), 0)
+end)
 test("gold in the inbox", function()
     fill()
     openInbox()
     local g = ns.inboxGold
     eq(g:IsShown(), true)
     eq(ns.MailGold(), 12345 + 200 + 100)
-    eq(g.text:GetText(), "Gold in the mail: |cffffffff1g 26s 45c|r")
+    eq(g.text:GetText(), "|cffffffff10|r mails    Gold: |cffffffff1g 26s 45c|r")
     ns.InboxStart("sold") advance(10)
     g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
     advance(0.1)
-    eq(g.text:GetText(), "Gold in the mail: |cffffffff2s|r")
+    eq(g.text:GetText(), "|cffffffff8|r mails    Gold: |cffffffff2s|r")
     LATER = 30
     GetMoneyString = function(v) return "<" .. v .. ">" end
     InboxTooMuchMail = obj()
     g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
     advance(0.1)
-    eq(g.text:GetText(), "Gold in the mail: |cffffffff<200>|r (30 more mails waiting)")
-    GetMoneyString, InboxTooMuchMail = nil, nil
-    inbox = {}
+    eq(g.text:GetText(), "|cffffffff38|r mails, |cffffffff8|r shown, |cffffffff30|r waiting    Gold: |cffffffff<200>|r")
+    GetMoneyString, InboxTooMuchMail, LATER = nil, nil, 0
+    inbox = { { subject = "a" } }
     g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
     advance(0.1)
-    eq(g.text:GetText(), "")
+    eq(g.text:GetText(), "|cffffffff1|r mail")
     InboxFrame:Hide()
     eq(g:IsShown(), false)
 end)

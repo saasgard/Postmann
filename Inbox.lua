@@ -1,7 +1,8 @@
 -- Postmann - Inbox.lua
 -- A pull-down beside the game's Open All button: All Sold, All Bought, All Cancelled, All Expired, All Other.
 -- Takes money and items one at a time, the way the game's own Open All does. COD and GM mail are left alone.
--- Above the list it shows how much gold is in the mail.
+-- A box on each mail ticks it, and the pull-down opens or returns the ticked ones.
+-- Above the list it shows how many mails there are and how much gold is in them.
 
 local ADDON, ns = ...
 
@@ -80,9 +81,107 @@ function ns.MailGold()
 end
 
 ---------------------------------------------------------------------------
--- Opening
+-- Ticked mail
 ---------------------------------------------------------------------------
-local job       -- { kind =, label =, mails =, money =, failed = {}, skip = {}, waiting =, since =, last = }
+-- A mail has no id, and its place in the list changes when one above it goes. A ticked mail is known by its
+-- sender, subject and COD, and the time it runs out: { sender =, subject =, cod =, ends = }
+local ticked = {}
+ns.tickedMails = ticked
+
+local function Now() return time and time() or GetTime() end
+
+local function Looks(i)
+    local _, _, sender, subject, _, cod, daysLeft = GetInboxHeaderInfo(i)
+    if ns.IsSecret(sender) or ns.IsSecret(subject) or ns.IsSecret(cod) or ns.IsSecret(daysLeft) then return nil end
+    if type(daysLeft) ~= "number" then return nil end
+    return { sender = tostring(sender), subject = tostring(subject), cod = cod or 0, ends = Now() + daysLeft * 86400 }
+end
+
+-- [index] = the ticked record on it. Each record goes to the mail most like it, so two alike mails stay apart.
+local function Placed()
+    local at, looks = {}, {}
+    local num = (GetInboxNumItems()) or 0
+    for i = 1, num do looks[i] = Looks(i) end
+    for _, r in ipairs(ticked) do
+        local best, gap
+        for i = 1, num do
+            local l = looks[i]
+            if l and not at[i] and l.sender == r.sender and l.subject == r.subject and l.cod == r.cod then
+                local d = math.abs(l.ends - r.ends)
+                if d < 86400 and (not gap or d < gap) then best, gap = i, d end
+            end
+        end
+        if best then at[best] = r end
+    end
+    return at
+end
+
+local function Forget(r)
+    for k, v in ipairs(ticked) do
+        if v == r then return table.remove(ticked, k) end
+    end
+end
+
+-- Records of mails that are gone. An empty inbox can be one being loaded again, so it forgets nothing.
+local function Prune()
+    if ((GetInboxNumItems()) or 0) == 0 then return end
+    local kept = {}
+    for _, r in pairs(Placed()) do kept[r] = true end
+    for k = #ticked, 1, -1 do
+        if not kept[ticked[k]] then table.remove(ticked, k) end
+    end
+end
+
+-- Only mail from a player can go back
+local function CanReturn(i)
+    if not InboxItemCanDelete then return false end
+    local can = InboxItemCanDelete(i)
+    return not ns.IsSecret(can) and not can
+end
+
+function ns.MailTicked(i) return Placed()[i] ~= nil end
+
+-- Ticked indexes, in order
+function ns.TickedMails()
+    local list = {}
+    for i in pairs(Placed()) do list[#list + 1] = i end
+    table.sort(list)
+    return list
+end
+
+-- How many are ticked, how many of them have something to take, and how many can go back
+function ns.TickedCounts()
+    local all, open, back = 0, 0, 0
+    for _, i in ipairs(ns.TickedMails()) do
+        all = all + 1
+        if ns.MailKind(i) then open = open + 1 end
+        if CanReturn(i) then back = back + 1 end
+    end
+    return all, open, back
+end
+
+local function Redraw() if ns.RedrawInbox then ns.RedrawInbox() end end
+
+function ns.TickMail(i, on)
+    local r = Placed()[i]
+    if on and not r then
+        local l = Looks(i)
+        if l then ticked[#ticked + 1] = l end
+    elseif not on and r then
+        Forget(r)
+    end
+    Redraw()
+end
+
+function ns.UntickAll()
+    wipe(ticked)
+    Redraw()
+end
+
+---------------------------------------------------------------------------
+-- Opening and returning
+---------------------------------------------------------------------------
+local job       -- { action =, want =, label =, mails =, money =, failed = {}, skip = {}, waiting =, since =, last = }
 
 local function Visible() return InboxFrame ~= nil and InboxFrame:IsVisible() and true or false end
 
@@ -98,10 +197,11 @@ local function Signature()
     return table.concat(t, " ")
 end
 
+-- Not the days left: they can change while the mail is open
 local function MailKey(index)
-    local _, _, _, subject, money, _, daysLeft, items = GetInboxHeaderInfo(index)
-    if ns.IsSecret(subject) or ns.IsSecret(daysLeft) then return index end
-    return table.concat({ tostring(subject), tostring(money), tostring(daysLeft), tostring(items) }, "|")
+    local _, _, sender, subject, money, _, _, items = GetInboxHeaderInfo(index)
+    if ns.IsSecret(sender) or ns.IsSecret(subject) or ns.IsSecret(money) or ns.IsSecret(items) then return index end
+    return table.concat({ tostring(sender), tostring(subject), tostring(money), tostring(items) }, "|")
 end
 
 function ns.Coins(copper)
@@ -113,7 +213,10 @@ function ns.Coins(copper)
     return table.concat(parts, " ")
 end
 
-local function Draw() if ns.DrawInbox then ns.DrawInbox() end end
+local function Draw()
+    if ns.DrawInbox then ns.DrawInbox() end
+    Redraw()
+end
 
 function ns.InboxBusy() return job ~= nil end
 
@@ -121,13 +224,23 @@ function ns.InboxStop(why)
     local j = job
     if not j then return end
     job = nil
-    if C_Mail and C_Mail.SetOpeningAll then C_Mail.SetOpeningAll(false) end
-    local text = ("%s: %d %s opened"):format(j.label, j.mails, j.mails == 1 and "mail" or "mails")
+    if j.action == "open" and C_Mail and C_Mail.SetOpeningAll then C_Mail.SetOpeningAll(false) end
+    local text = ("%s: %d %s %s"):format(j.label, j.mails, j.mails == 1 and "mail" or "mails", j.verb)
     if j.money > 0 then text = text .. ", " .. ns.Coins(j.money) end
     text = text .. "."
+    if j.ticked then
+        -- ticked mail with nothing left in it is done
+        for i, r in pairs(Placed()) do
+            local _, _, _, _, money, _, _, items = GetInboxHeaderInfo(i)
+            if not ns.IsSecret(money) and not ns.IsSecret(items) and (money or 0) == 0 and (items or 0) == 0 then
+                Forget(r)
+            end
+        end
+        if j.note then text = text .. " " .. j.note end
+    end
     if why then
         text = text .. " " .. why
-    else
+    elseif not j.ticked then
         local num, total = GetInboxNumItems()
         if num and total and total > num then
             text = text .. (" %d more are not in the inbox yet."):format(total - num)
@@ -141,9 +254,11 @@ end
 local function FindNext(j)
     local blocked
     local free = C_Container.CalculateTotalNumberOfFreeBagSlots()
+    local at = j.ticked and Placed()
     for i = 1, (GetInboxNumItems()) or 0 do
         local kind, money, items = ns.MailKind(i)
-        if kind == j.kind and not j.skip[MailKey(i)] then
+        local wanted = kind and (at and at[i] ~= nil or kind == j.kind)
+        if wanted and not j.skip[MailKey(i)] then
             if money > 0 then return i, nil, money, items end
             for slot = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
                 if HasInboxItem(i, slot) then
@@ -157,6 +272,14 @@ local function FindNext(j)
         end
     end
     return nil, blocked
+end
+
+-- The first ticked mail that can go back: index, record
+local function FindReturn(j)
+    local at = Placed()
+    for i = 1, (GetInboxNumItems()) or 0 do
+        if at[i] and not j.skip[at[i]] and CanReturn(i) then return i, at[i] end
+    end
 end
 
 local Tick
@@ -180,12 +303,25 @@ function Tick()
     if job.waiting then
         -- never ask twice for the same thing: the game may be asking you about money from a stranger
         if Signature() == job.waiting then
-            if now - job.since > TIMEOUT then return ns.InboxStop("Stopped, the next mail could not be taken.") end
+            if now - job.since > TIMEOUT then
+                return ns.InboxStop(("Stopped, the next mail could not be %s."):format(job.action == "return" and "returned" or "taken"))
+            end
             return Again()
         end
         job.waiting = nil
         job.money = job.money + job.last.money
         if job.last.done then job.mails = job.mails + 1 end
+        if job.last.record then Forget(job.last.record) end
+        Redraw()
+    end
+    if job.action == "return" then
+        local index, record = FindReturn(job)
+        if not index then return ns.InboxStop() end
+        job.waiting, job.since = Signature(), now
+        job.last = { record = record, money = 0, done = true }
+        ReturnInboxItem(index)
+        if job then Again() end
+        return
     end
     local index, slot, money, items = FindNext(job)
     if not index then return ns.InboxStop(slot and "Your bags are full." or nil) end
@@ -195,33 +331,67 @@ function Tick()
     if job then Again() end
 end
 
-function ns.InboxStart(kind)
+local function Begin(j)
     if job or not Visible() then return end
     if OpenAllMail and not OpenAllMail:IsEnabled() then return ns.Print("the game is already opening mail.") end
+    j.mails, j.money, j.failed, j.skip, j.since = 0, 0, {}, {}, GetTime()
+    job = j
+    if j.action == "open" and C_Mail and C_Mail.SetOpeningAll then C_Mail.SetOpeningAll(true) end
+    Draw()
+    Tick()
+end
+
+function ns.InboxStart(kind)
     local label
     for _, c in ipairs(ns.CATEGORIES) do
         if c.key == kind then label = c.label end
     end
     if not label then return end
-    job = { kind = kind, label = label, mails = 0, money = 0, failed = {}, skip = {}, since = GetTime() }
-    if C_Mail and C_Mail.SetOpeningAll then C_Mail.SetOpeningAll(true) end
-    Draw()
-    Tick()
+    Begin({ action = "open", verb = "opened", kind = kind, label = label })
+end
+
+-- action: "open" or "return"
+function ns.InboxTicked(action)
+    if job or not Visible() then return end
+    local all, open, back = ns.TickedCounts()
+    if all == 0 then return ns.Print("no mail is ticked.") end
+    if action == "return" then
+        if back == 0 then return ns.Print("none of the ticked mail can be returned. Only mail from players can.") end
+        local note = all > back and ("%d could not be returned, only mail from players can."):format(all - back) or nil
+        return Begin({ action = "return", verb = "returned", ticked = true, label = "Return ticked", note = note })
+    end
+    if open == 0 then return ns.Print("there is nothing to take in the ticked mail.") end
+    local left = 0
+    for _, i in ipairs(ns.TickedMails()) do
+        local _, _, _, _, _, cod, _, _, _, _, _, _, isGM = GetInboxHeaderInfo(i)
+        if not ns.IsSecret(cod) and not ns.IsSecret(isGM) and ((cod or 0) > 0 or isGM) then left = left + 1 end
+    end
+    Begin({ action = "open", verb = "opened", ticked = true, label = "Open ticked",
+            note = left > 0 and "COD and GM mail is left for you to open." or nil })
 end
 
 function ns.InboxFailed(itemID)
     if not (job and job.waiting) then return end
-    if itemID and not ns.IsSecret(itemID) then job.failed[itemID] = true else job.skip[job.last.key] = true end
+    if job.action == "return" then
+        job.skip[job.last.record] = true
+    elseif itemID and not ns.IsSecret(itemID) then
+        job.failed[itemID] = true
+    else
+        job.skip[job.last.key] = true
+    end
     job.waiting = nil
 end
 
 local events = CreateFrame("Frame")
 ns.inboxEvents = events
 events:RegisterEvent("MAIL_FAILED")
+events:RegisterEvent("MAIL_CLOSED")
 pcall(events.RegisterEvent, events, "MAIL_OPEN_ALL_CANCELED")
 events:SetScript("OnEvent", function(_, event, arg1)
     if event == "MAIL_FAILED" then
         ns.InboxFailed(arg1)
+    elseif event == "MAIL_CLOSED" then
+        wipe(ticked)
     else
         ns.InboxStop("Stopped.")
     end
@@ -234,13 +404,29 @@ local arrow, menu
 
 local function CloseMenu() if menu then menu:Hide() end end
 
+local function TicksOn() return ns.db.inboxTicks ~= false end
+
+-- The kinds first, then what to do with the ticked mail. count(n, ticked) gives the number on the right.
+local MENU = {}
+for _, c in ipairs(ns.CATEGORIES) do
+    MENU[#MENU + 1] = { label = c.label, run = function() ns.InboxStart(c.key) end,
+                        count = function(n) return n[c.key] or 0 end }
+end
+MENU[#MENU + 1] = { label = "Open ticked", ticks = true, run = function() ns.InboxTicked("open") end,
+                    count = function(_, t) return t.open end }
+MENU[#MENU + 1] = { label = "Return ticked", ticks = true, run = function() ns.InboxTicked("return") end,
+                    count = function(_, t) return t.back end }
+MENU[#MENU + 1] = { label = "Untick all", ticks = true, run = function() ns.UntickAll() end,
+                    count = function(_, t) return t.all end }
+
+local MENU_W, MENU_H, MENU_PAD, MENU_GAP = 160, 20, 6, 8
+
 local function BuildMenu()
-    local W, H, PAD = 160, 20, 6
     menu = CreateFrame("Frame", "PostmannInboxMenu", arrow, BackdropTemplateMixin and "BackdropTemplate" or nil)
     ns.inboxMenu = menu
     ns.CloseOnEsc("PostmannInboxMenu")
     menu:Hide()
-    menu:SetSize(W, #ns.CATEGORIES * H + 2 * PAD)
+    menu:SetWidth(MENU_W)
     menu:SetPoint("TOPRIGHT", arrow, "BOTTOMRIGHT", 0, -2)
     menu:SetFrameStrata("DIALOG")
     menu:SetClampedToScreen(true)
@@ -261,11 +447,15 @@ local function BuildMenu()
         end
     end)
     menu.rows = {}
-    for i, c in ipairs(ns.CATEGORIES) do
+    local y = -MENU_PAD
+    for i, c in ipairs(MENU) do
+        -- a little space between the kinds and the ticked mail
+        if c.ticks and not MENU[i - 1].ticks then y = y - MENU_GAP end
         local r = CreateFrame("Button", nil, menu)
-        r:SetHeight(H)
-        r:SetPoint("TOPLEFT", PAD, -PAD - (i - 1) * H)
-        r:SetPoint("TOPRIGHT", -PAD, -PAD - (i - 1) * H)
+        r:SetHeight(MENU_H)
+        r:SetPoint("TOPLEFT", MENU_PAD, y)
+        r:SetPoint("TOPRIGHT", -MENU_PAD, y)
+        y = y - MENU_H
         ns.Bar(r, "HIGHLIGHT", 1, 1, 1, 0.1)
         r.text = ns.Text(r)
         r.text:SetPoint("LEFT", 6, 0)
@@ -274,7 +464,7 @@ local function BuildMenu()
         r.count:SetPoint("RIGHT", -6, 0)
         r:SetScript("OnClick", function()
             CloseMenu()
-            ns.InboxStart(c.key)
+            c.run()
         end)
         menu.rows[i] = r
     end
@@ -288,17 +478,64 @@ end
 
 local function OpenMenu()
     if not menu then BuildMenu() end
-    local n = ns.CountMail()
-    for i, c in ipairs(ns.CATEGORIES) do
-        local r, count = menu.rows[i], n[c.key] or 0
+    local n, t = ns.CountMail(), {}
+    t.all, t.open, t.back = ns.TickedCounts()
+    local rows = #ns.CATEGORIES
+    for i, c in ipairs(MENU) do
+        local r, count = menu.rows[i], c.count(n, t)
+        local shown = not c.ticks or TicksOn()
+        r:SetShown(shown)
+        if shown and i > rows then rows = i end
         r.count:SetText(count)
         r:SetEnabled(count > 0)
         local v = count > 0 and 1 or 0.45
         r.text:SetTextColor(v, v, v)
         r.count:SetTextColor(v, v, v)
     end
+    menu:SetHeight(rows * MENU_H + 2 * MENU_PAD + (rows > #ns.CATEGORIES and MENU_GAP or 0))
     GameTooltip:Hide()
     menu:Show()
+end
+
+-- A box on each row of mail, on its own frame over the mail window
+local boxes = {}
+ns.mailBoxes = boxes
+
+local function DrawBoxes()
+    local on = TicksOn() and Visible()
+    local at = on and Placed() or {}
+    for i, b in ipairs(boxes) do
+        local row = _G["MailItem" .. i .. "Button"]
+        local index = on and row and row:IsShown() and row.index
+        b.index = index or nil
+        b:SetShown(index and true or false)
+        b.Check(index and at[index] ~= nil)
+    end
+end
+
+local function BuildBoxes()
+    for i = 1, INBOXITEMS_TO_DISPLAY or 7 do
+        local item = _G["MailItem" .. i]
+        if not item then break end
+        local b = ns.CheckButton(UIParent, "", function(self)
+            if not self.index then return end
+            local on = not ns.MailTicked(self.index)
+            if IsShiftKeyDown() then
+                -- the whole page
+                for _, other in ipairs(boxes) do
+                    if other.index then ns.TickMail(other.index, on) end
+                end
+            else
+                ns.TickMail(self.index, on)
+            end
+        end)
+        b:SetSize(24, 22)
+        b:SetFrameStrata("HIGH")
+        b:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 0, 2)
+        b:Hide()
+        ns.Tip(b, "Tick this mail", "Open or return the ticked mail from the arrow beside Open All. Shift-click ticks the whole page.")
+        boxes[i] = b
+    end
 end
 
 local function Build()
@@ -321,35 +558,56 @@ local function Build()
     icon:SetSize(14, 14)
     icon:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
     arrow.icon = icon
-    ns.Tip(arrow, "Open some of the mail", "Choose what to open. While mail is being opened, click here to stop.")
+    ns.Tip(arrow, "Open some of the mail",
+        "Choose what to open, or open or return the ticked mail. While mail is being opened or returned, click here to stop.")
     ns.DrawInbox = function()
         icon:SetShown(not job)
         arrow.text:SetText(job and "x" or "")
     end
     ns.DrawInbox()
+    BuildBoxes()
 end
 
--- The gold, on its own frame over the empty bar above the mails
+-- How many mails, how many are ticked and the gold, on its own frame over the empty bar above the mails
 local gold
+
+local function White(v) return "|cffffffff" .. v .. "|r" end
+
+function ns.InboxLine()
+    local num, total = GetInboxNumItems()
+    num, total = num or 0, total or 0
+    local parts = {}
+    if total > num then
+        parts[1] = ("%s mails, %s shown, %s waiting"):format(White(total), White(num), White(total - num))
+    else
+        parts[1] = (total == 1 and "%s mail" or "%s mails"):format(White(total))
+    end
+    local ticks = TicksOn() and #ns.TickedMails() or 0
+    if ticks > 0 then parts[#parts + 1] = White(ticks) .. " ticked" end
+    local sum = ns.MailGold()
+    if sum > 0 then parts[#parts + 1] = "Gold: " .. White(GetMoneyString and GetMoneyString(sum, true) or ns.Coins(sum)) end
+    return table.concat(parts, "    ")
+end
 
 local function DrawGold()
     if not (gold and gold:IsShown()) then return end
-    local sum, more = ns.MailGold()
-    if sum == 0 then return gold.text:SetText("") end
-    local money = GetMoneyString and GetMoneyString(sum, true) or ns.Coins(sum)
-    gold.text:SetText("Gold in the mail: |cffffffff" .. money .. "|r"
-        .. (more > 0 and (" (%d more mails waiting)"):format(more) or ""))
+    gold.text:SetText(ns.InboxLine())
     -- the game writes in the same bar when the inbox is too full
     local crowded = InboxTooMuchMail and InboxTooMuchMail:IsShown()
     gold:ClearAllPoints()
     gold:SetPoint("CENTER", MailFrame, "TOP", crowded and 0 or 20, crowded and -53 or -40)
 end
 
+function ns.RedrawInbox()
+    DrawBoxes()
+    DrawGold()
+end
+
 local function ShowGold(show)
     if show and not gold then
         gold = CreateFrame("Frame", nil, UIParent)
         ns.inboxGold = gold
-        gold:SetSize(260, 16)
+        gold:SetSize(330, 16)
         gold:SetFrameStrata("HIGH")
         gold:EnableMouse(false)
         gold.text = ns.Text(gold, "CENTER")
@@ -357,7 +615,12 @@ local function ShowGold(show)
         gold.text:SetFontObject(GameFontNormalSmall)
         gold:RegisterEvent("MAIL_INBOX_UPDATE")
         -- after the game's own frame has had the same event
-        gold:SetScript("OnEvent", function() C_Timer.After(0, DrawGold) end)
+        gold:SetScript("OnEvent", function()
+            C_Timer.After(0, function()
+                Prune()
+                ns.RedrawInbox()
+            end)
+        end)
     end
     if gold then gold:SetShown(show) end
     DrawGold()
@@ -368,17 +631,25 @@ function ns.ShowInbox(show)
     if not show then
         CloseMenu()
         if arrow then arrow:Hide() end
+        DrawBoxes()
         ns.InboxStop("Stopped, the inbox was closed.")
         return
     end
     if not OpenAllMail then return end
     if not arrow then Build() end
     arrow:Show()
+    DrawBoxes()
 end
 
 function ns.HookInbox()
     if not InboxFrame then return end
     InboxFrame:HookScript("OnShow", function() ns.ShowInbox(true) end)
     InboxFrame:HookScript("OnHide", function() ns.ShowInbox(false) end)
+    -- the rows change with the page
+    if type(InboxFrame.Update) == "function" then
+        hooksecurefunc(InboxFrame, "Update", function() DrawBoxes() end)
+    elseif type(InboxFrame_Update) == "function" then
+        hooksecurefunc("InboxFrame_Update", function() DrawBoxes() end)
+    end
     if Visible() then ns.ShowInbox(true) end
 end

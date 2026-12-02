@@ -3,7 +3,7 @@
 ## Notes: Keeps the recipient, adds all of an item with one click, and mails your own groups of items to your alts.
 ## Author: Skeide
 ## IconTexture: Interface\AddOns\Postmann\Media\Icon
-## Version: 1.1.1
+## Version: 1.2.0
 ## X-Curse-Project-ID: 1841220
 ## SavedVariables: PostmannDB
 

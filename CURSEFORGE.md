@@ -32,7 +32,9 @@ Put things together while you are out in the world. Open the queue with `/pm que
 
 ## Opening mail
 
-The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each. COD mail and mail from a GM is left for you to open. Above the list you see how much gold is in your mail.
+The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each. COD mail and mail from a GM is left for you to open. Above the list you see how many mails you have, how many are waiting when the inbox is full, and how much gold is in them.
+
+Tick the mails you want, and the same arrow opens them or sends them back. Shift-click a box to tick the whole page.
 
 ## Good to know
 
