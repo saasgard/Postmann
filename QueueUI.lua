@@ -10,6 +10,7 @@ local win
 local chosen                      -- a name
 local leftOffset, rightOffset = 0, 0
 local confirm
+local editing                     -- the itemID whose amount is being typed
 local left, right = {}, {}
 ns.queueNames, ns.queueItems = left, right
 
@@ -21,7 +22,7 @@ function ns.QueueTarget()
 end
 
 local function Choose(name)
-    chosen, rightOffset, confirm = name, 0, nil
+    chosen, rightOffset, confirm, editing = name, 0, nil, nil
 end
 
 function ns.BagClickToQueue(what, itemID, link)
@@ -132,13 +133,14 @@ local function Build()
     local r = ns.BuildInset(win)
     r:SetPoint("TOPLEFT", x, -HEAD)
     r:SetPoint("BOTTOMRIGHT", -PAD, 40)
-    List(r, RIGHT_ROWS, right, function(self, button)
+    local function Remove(self, button)
         if button ~= "RightButton" or not (self.row and self.row.item) then return end
         ns.QueueRemove(chosen, self.row.item)
         GameTooltip:Hide()
         Refresh()
         ns.RefreshPanel()
-    end, function(by)
+    end
+    List(r, RIGHT_ROWS, right, Remove, function(by)
         rightOffset = rightOffset + by
         Refresh()
     end)
@@ -147,9 +149,57 @@ local function Build()
             if not (self.row and self.row.item) then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetHyperlink("item:" .. self.row.item)
-            GameTooltip:AddLine("Right-click to take this out of the queue.", 0.6, 0.6, 0.6, true)
+            GameTooltip:AddLine("Click the number to send only some of it. Right-click to take this out of the queue.",
+                0.6, 0.6, 0.6, true)
             GameTooltip:Show()
         end)
+    end
+
+    -- the amount: a click on the number lets you type how many to send
+    win.amount = ns.Field(r)
+    win.amount:SetSize(54, ROW)
+    win.amount:SetNumeric(true)
+    win.amount:SetMaxLetters(6)
+    win.amount:Hide()
+    local function Done(self, keep)
+        local id = editing
+        editing = nil
+        self:Hide()
+        if keep and id and chosen then
+            ns.QueueSetCount(chosen, id, self:GetText())
+            ns.RefreshPanel()
+        end
+        Refresh()
+    end
+    win.amount:SetScript("OnEnterPressed", function(self) Done(self, true) end)
+    win.amount:SetScript("OnEscapePressed", function(self) Done(self, false) end)
+    win.amount:SetScript("OnEditFocusLost", function(self) if editing then Done(self, true) end end)
+    for _, row in ipairs(right) do
+        local b = CreateFrame("Button", nil, row)
+        b:SetPoint("TOPRIGHT")
+        b:SetPoint("BOTTOMRIGHT")
+        b:SetWidth(40)
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        b:SetScript("OnClick", function(_, button)
+            if not (row.row and row.row.item) then return end
+            if button == "RightButton" then return Remove(row, button) end
+            editing = row.row.item
+            local q = ns.QueueFor(chosen)
+            local have = ns.BagItems()[editing]
+            win.amount:SetText(tostring(ns.QueueCount(q, editing) or have and have.total or ""))
+            Refresh()
+            win.amount:SetFocus()
+            win.amount:HighlightText()
+        end)
+        b:SetScript("OnEnter", function()
+            if not (row.row and row.row.item) then return end
+            GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+            GameTooltip:SetText("How many to send")
+            GameTooltip:AddLine("Click and type a number, then press Enter. Empty or 0 sends all of it.", 0.6, 0.6, 0.6, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.amount = b
     end
     win.help = ns.Text(r)
     win.help:SetWidth(WIDTH - x - PAD - 20)
@@ -262,6 +312,7 @@ function Refresh()
     end
 
     local items = ItemList()
+    local shownEdit
     rightOffset = math.max(0, math.min(rightOffset, #items - RIGHT_ROWS))
     for i, r in ipairs(right) do
         local row = items[i + rightOffset]
@@ -276,8 +327,27 @@ function Refresh()
             local have = found[row.item]
             local v = have and 1 or 0.55
             r.text:SetTextColor(v, v, v)
-            r.count:SetText(have and have.total or "")
+            -- gold: only this many are sent
+            local want = ns.QueueCount(ns.QueueFor(chosen), row.item)
+            if want then
+                r.count:SetText(want)
+                if have then r.count:SetTextColor(1, 0.82, 0) else r.count:SetTextColor(0.6, 0.6, 0.6) end
+            else
+                r.count:SetText(have and have.total or "")
+                r.count:SetTextColor(1, 1, 1)
+            end
+            if row.item == editing then
+                win.amount:ClearAllPoints()
+                win.amount:SetPoint("RIGHT", r, "RIGHT", 2, 0)
+                win.amount:Show()
+                r.count:SetText("")
+                shownEdit = true
+            end
         end
+    end
+    if not shownEdit then
+        editing = nil
+        win.amount:Hide()
     end
     local room = #items <= RIGHT_ROWS - 5
     win.help:SetShown(room)

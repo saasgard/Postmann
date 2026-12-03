@@ -3,7 +3,7 @@
 
 local ADDON, ns = ...
 
-local WIDTH, HEIGHT, PAD, HEAD = 520, 430, 14, 32
+local WIDTH, HEIGHT, PAD, HEAD = 520, 456, 14, 32
 local LEFT_W, ROW, ROWS = 230, 20, 13
 local GOLD = { 1, 0.82, 0 }
 
@@ -80,6 +80,9 @@ local function BuildSettings(f)
     win.warn = Toggle("warn", "Warn about new names",
         "The first time you send to a name, Send has to be pressed twice. Your characters, favorites and guild are never new.",
         function() ns.RefreshGuard() end)
+    win.goldSubject = Toggle("goldSubject", "Gold as the subject",
+        "A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself stays.",
+        function() ns.FillSubject() end)
     y = y - 8
 
     Section("Inbox")
@@ -191,6 +194,7 @@ function Refresh()
     end
     win.keep.Check(ns.db.keep)
     win.warn.Check(ns.db.warn)
+    win.goldSubject.Check(ns.db.goldSubject)
     win.ticks.Check(ns.db.inboxTicks)
     local never = ns.NeverRows()
     win.tabs.never.text:SetText(("Never mail (%d)"):format(#never))

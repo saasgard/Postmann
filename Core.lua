@@ -13,7 +13,7 @@ ns.CLICKS = {
     { key = "ctrlalt", label = "Ctrl + Alt + right-click", ctrl = true, alt = true },
 }
 
-local DEFAULTS = { keep = true, warn = true, inboxTicks = true, skin = "game", clickItem = "alt", clickKind = "ctrl" }
+local DEFAULTS = { keep = true, warn = true, inboxTicks = true, goldSubject = true, skin = "game", clickItem = "alt", clickKind = "ctrl" }
 
 function ns.Print(msg) print("|cffffd100Postmann:|r " .. msg) end
 
@@ -67,7 +67,7 @@ function ns.Load()
         if db[k] == nil then db[k] = v end
     end
     db.click = nil   -- one click for everything, up to 0.2
-    for _, k in ipairs({ "favorites", "chars", "recent", "last", "known", "never", "groups", "active", "queue" }) do
+    for _, k in ipairs({ "favorites", "chars", "recent", "last", "known", "never", "groups", "active", "queue", "classes", "amounts" }) do
         if type(db[k]) ~= "table" then db[k] = {} end
     end
     ns.db = db
@@ -192,8 +192,7 @@ function ns.Rows()
                     headed = true
                     rows[#rows + 1] = { header = title }
                 end
-                local char = ns.db.chars[name]
-                rows[#rows + 1] = { name = name, kind = kind, class = char and char.class }
+                rows[#rows + 1] = { name = name, kind = kind, class = ns.ClassOf(name) }
             end
         end
     end
@@ -267,6 +266,7 @@ function ns.OnSendTabShown()
 end
 
 function ns.OnSendTabHidden()
+    ns.SubjectReset()
     ns.ResetGuard()
     ns.ShowPanel(false)
     ns.AttachStop()
@@ -287,6 +287,7 @@ function ns.Hook()
     end)
     hooksecurefunc("SendMail", ns.OnSendMail)
     hooksecurefunc("HandleModifiedItemClick", ns.OnItemClick)
+    ns.HookSubject()
     ns.HookInbox()
 end
 

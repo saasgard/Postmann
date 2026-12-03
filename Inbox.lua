@@ -3,6 +3,7 @@
 -- Takes money and items one at a time, the way the game's own Open All does. COD and GM mail are left alone.
 -- A box on each mail ticks it, and the pull-down opens or returns the ticked ones.
 -- Above the list it shows how many mails there are and how much gold is in them.
+-- The items in all the mail can be taken by item, all of it or a number of them (InboxItemsUI.lua).
 
 local ADDON, ns = ...
 
@@ -78,6 +79,50 @@ function ns.MailGold()
         if not ns.IsSecret(money) and type(money) == "number" then sum = sum + money end
     end
     return sum, math.max(0, (total or 0) - (num or 0))
+end
+
+-- The items in the mail that can be taken (no COD or GM mail), by item:
+-- { { item =, name =, total =, stacks =, mails =, counts = { stack sizes } }, ... } sorted by name
+function ns.MailItems()
+    local by, list = {}, {}
+    for i = 1, (GetInboxNumItems()) or 0 do
+        if ns.MailKind(i) then
+            local seen = {}
+            for slot = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+                if HasInboxItem(i, slot) then
+                    local name, itemID, _, count = GetInboxItem(i, slot)
+                    if not (ns.IsSecret(itemID) or ns.IsSecret(count) or ns.IsSecret(name)) and itemID then
+                        local e = by[itemID]
+                        if not e then
+                            e = { item = itemID, name = type(name) == "string" and name or ns.ItemName(itemID),
+                                  total = 0, stacks = 0, mails = 0, counts = {} }
+                            by[itemID] = e
+                            list[#list + 1] = e
+                        end
+                        count = tonumber(count) or 1
+                        e.total, e.stacks = e.total + count, e.stacks + 1
+                        e.counts[#e.counts + 1] = count
+                        if not seen[itemID] then e.mails, seen[itemID] = e.mails + 1, true end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.name ~= b.name then return a.name < b.name end
+        return a.item < b.item
+    end)
+    return list
+end
+
+-- The gold that Take gold takes: no COD or GM mail
+function ns.MailGoldToTake()
+    local sum = 0
+    for i = 1, (GetInboxNumItems()) or 0 do
+        local kind, money = ns.MailKind(i)
+        if kind then sum = sum + money end
+    end
+    return sum
 end
 
 ---------------------------------------------------------------------------
@@ -182,6 +227,7 @@ end
 -- Opening and returning
 ---------------------------------------------------------------------------
 local job       -- { action =, want =, label =, mails =, money =, failed = {}, skip = {}, waiting =, since =, last = }
+                -- taking items: picks = { { item =, name =, limit = (nil for all), got = }, ... }, at =
 
 local function Visible() return InboxFrame ~= nil and InboxFrame:IsVisible() and true or false end
 
@@ -225,9 +271,20 @@ function ns.InboxStop(why)
     if not j then return end
     job = nil
     if j.action == "open" and C_Mail and C_Mail.SetOpeningAll then C_Mail.SetOpeningAll(false) end
-    local text = ("%s: %d %s %s"):format(j.label, j.mails, j.mails == 1 and "mail" or "mails", j.verb)
-    if j.money > 0 then text = text .. ", " .. ns.Coins(j.money) end
-    text = text .. "."
+    local text
+    if j.picks then
+        local parts, over = {}, {}
+        for _, p in ipairs(j.picks) do
+            if p.got > 0 then parts[#parts + 1] = p.got .. " " .. p.name end
+            if p.limit and p.got > p.limit then over[#over + 1] = p.name end
+        end
+        text = #parts > 0 and "took " .. table.concat(parts, ", ") .. "." or "took nothing."
+        if #over > 0 then text = text .. " Whole stacks only, so you got more " .. table.concat(over, ", ") .. " than you asked for." end
+    else
+        text = ("%s: %d %s %s"):format(j.label, j.mails, j.mails == 1 and "mail" or "mails", j.verb)
+        if j.money > 0 then text = text .. ", " .. ns.Coins(j.money) end
+        text = text .. "."
+    end
     if j.ticked then
         -- ticked mail with nothing left in it is done
         for i, r in pairs(Placed()) do
@@ -250,8 +307,79 @@ function ns.InboxStop(why)
     Draw()
 end
 
+-- Which stacks to take for a number: exactly that many when the stacks allow it, else the smallest total
+-- above it. Returns { [stack size] = how many of them }, or nil when all of them are needed.
+function ns.PlanStacks(counts, want)
+    local total, biggest = 0, 0
+    for _, c in ipairs(counts) do
+        total, biggest = total + c, math.max(biggest, c)
+    end
+    if total <= want then return nil end
+    -- the best set never goes past want + the biggest stack
+    local cap = want + biggest
+    local from = { [0] = false }
+    for k, c in ipairs(counts) do
+        for sum = cap - c, 0, -1 do
+            if from[sum] ~= nil and from[sum + c] == nil then from[sum + c] = { sum, k } end
+        end
+    end
+    local best
+    for sum = want, cap do
+        if from[sum] then
+            best = sum
+            break
+        end
+    end
+    if not best then return nil end
+    local plan = {}
+    while best > 0 do
+        local prev, k = from[best][1], from[best][2]
+        plan[counts[k]] = (plan[counts[k]] or 0) + 1
+        best = prev
+    end
+    return plan
+end
+
+-- The next stack of one item. With a plan only the planned stack sizes. index, slot, 0, items, count, money left
+local function FindOne(j, pick)
+    if pick.limit and pick.got >= pick.limit then return nil end
+    if pick.plan and next(pick.plan) == nil then return nil end
+    for i = 1, (GetInboxNumItems()) or 0 do
+        local kind, money, items = ns.MailKind(i)
+        if kind and not j.skip[MailKey(i)] then
+            for slot = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+                if HasInboxItem(i, slot) then
+                    local _, itemID, _, count = GetInboxItem(i, slot)
+                    count = not ns.IsSecret(count) and tonumber(count) or 1
+                    if itemID == pick.item and not j.failed[itemID] and (not pick.plan or pick.plan[count]) then
+                        if C_Container.CalculateTotalNumberOfFreeBagSlots() <= 0 then return nil, true end
+                        return i, slot, 0, items, count, money
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- The picks one after the other
+local function FindItem(j)
+    while j.picks[j.at] do
+        local found = { FindOne(j, j.picks[j.at]) }
+        if found[1] or found[2] then return unpack(found, 1, 6) end
+        j.at = j.at + 1
+    end
+end
+
 -- The first thing to take: index, attachment slot (nil for money), money, items
 local function FindNext(j)
+    if j.picks then return FindItem(j) end
+    if j.gold then
+        for i = 1, (GetInboxNumItems()) or 0 do
+            local kind, money, items = ns.MailKind(i)
+            if kind and money > 0 and not j.skip[MailKey(i)] then return i, nil, money, items end
+        end
+        return nil
+    end
     local blocked
     local free = C_Container.CalculateTotalNumberOfFreeBagSlots()
     local at = j.ticked and Placed()
@@ -310,6 +438,13 @@ function Tick()
         end
         job.waiting = nil
         job.money = job.money + job.last.money
+        local pick, n = job.last.pick, job.last.count
+        if pick then
+            pick.got = pick.got + (n or 0)
+            if pick.plan and n and pick.plan[n] then
+                pick.plan[n] = pick.plan[n] > 1 and pick.plan[n] - 1 or nil
+            end
+        end
         if job.last.done then job.mails = job.mails + 1 end
         if job.last.record then Forget(job.last.record) end
         Redraw()
@@ -323,10 +458,11 @@ function Tick()
         if job then Again() end
         return
     end
-    local index, slot, money, items = FindNext(job)
+    local index, slot, money, items, count, left = FindNext(job)
     if not index then return ns.InboxStop(slot and "Your bags are full." or nil) end
     job.waiting, job.since = Signature(), now
-    job.last = { key = MailKey(index), money = money, done = items == 0 or (not not slot and items == 1) }
+    job.last = { key = MailKey(index), money = money, count = count, pick = job.picks and job.picks[job.at],
+                 done = items == 0 or (not not slot and items == 1 and (left or 0) == 0) }
     if slot then TakeInboxItem(index, slot) else TakeInboxMoney(index) end
     if job then Again() end
 end
@@ -349,6 +485,31 @@ function ns.InboxStart(kind)
     if not label then return end
     Begin({ action = "open", verb = "opened", kind = kind, label = label })
 end
+
+-- Take items from all the mail: { [itemID] = a number, or true for all }. Whole stacks, so the last can go over.
+function ns.InboxTakeItems(wanted)
+    if job or not Visible() then return end
+    local picks = {}
+    for _, e in ipairs(ns.MailItems()) do
+        local w = wanted[e.item]
+        if w then
+            local limit = tonumber(w)
+            limit = limit and limit >= 1 and math.floor(limit) or nil
+            local plan = limit and ns.PlanStacks(e.counts, limit)
+            picks[#picks + 1] = { item = e.item, name = e.name, limit = plan and limit or nil, plan = plan, got = 0 }
+        end
+    end
+    if #picks == 0 then return ns.Print("those items are not in your mail any more.") end
+    Begin({ action = "open", verb = "opened", label = "Take items", picks = picks, at = 1 })
+end
+
+function ns.InboxTakeGold()
+    if job or not Visible() then return end
+    if ns.MailGoldToTake() == 0 then return ns.Print("there is no gold in your mail.") end
+    Begin({ action = "open", verb = "opened", label = "Take gold", gold = true })
+end
+
+function ns.InboxTakeItem(itemID, limit) ns.InboxTakeItems({ [itemID] = limit or true }) end
 
 -- action: "open" or "return"
 function ns.InboxTicked(action)
@@ -601,6 +762,7 @@ end
 function ns.RedrawInbox()
     DrawBoxes()
     DrawGold()
+    if ns.RefreshMailItems then ns.RefreshMailItems() end
 end
 
 local function ShowGold(show)
@@ -631,6 +793,7 @@ function ns.ShowInbox(show)
     if not show then
         CloseMenu()
         if arrow then arrow:Hide() end
+        if ns.HideMailItems then ns.HideMailItems() end
         DrawBoxes()
         ns.InboxStop("Stopped, the inbox was closed.")
         return
@@ -638,6 +801,7 @@ function ns.ShowInbox(show)
     if not OpenAllMail then return end
     if not arrow then Build() end
     arrow:Show()
+    if ns.DrawMailItemsTab then ns.DrawMailItemsTab(true) end
     DrawBoxes()
 end
 

@@ -60,8 +60,14 @@ C_Timer = { After = function(d, f) timers[#timers + 1] = { clock + d, f } end }
 function HasSendMailItem(i) return mail[i] ~= nil end
 function GetSendMailItem(i)
     local p = mail[i]
-    if p then return "n", bags[p[1]][p[2]].itemID end
+    if p then
+        local it = bags[p[1]][p[2]]
+        return "Item " .. it.itemID, it.itemID, nil, p[3] or it.stackCount or 1
+    end
 end
+-- the game puts the whole stack in the mail when a split one is dropped there
+function ClickSendMailItemButton() error("a split stack must go to the bags first") end
+function MoneyInputFrame_GetCopper() return COPPER end
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
 function GetTime() return clock end
 -- items 7 and 9 are cloth, 8 is leather, 10 is leather armor
@@ -86,9 +92,10 @@ function IsMouseButtonDown() return DOWN end
 function ClearCursor() error("the cursor must not be changed") end
 function M:IsMouseOver() return self.mouse == true end
 function M:GetEffectiveScale() return 1 end
+function M:SetEnabled(v) self._enabled = v end
 function IsInGuild() return true end
 function GetNumGuildMembers() return 1 end
-function GetGuildRosterInfo() return "Guild Mate-Some Realm" end
+function GetGuildRosterInfo() return GUILDMATE or "Guild Mate-Some Realm", nil, nil, nil, nil, nil, nil, nil, nil, nil, GUILDCLASS end
 AUCTION_SOLD_MAIL_SUBJECT, AUCTION_WON_MAIL_SUBJECT = "Auction successful: %s", "Auction won: %s"
 AUCTION_REMOVED_MAIL_SUBJECT, AUCTION_EXPIRED_MAIL_SUBJECT = "Auction cancelled: %1$s", "Auction expired (%s)"
 C_Mail = { SetOpeningAll = function(v) OPENING = v end, IsCommandPending = function() return PENDING end }
@@ -101,7 +108,12 @@ function GetInboxHeaderInfo(i)
 end
 function GetInboxInvoiceInfo(i) return inbox[i].invoice end
 function HasInboxItem(i, s) return inbox[i].items ~= nil and inbox[i].items[s] ~= nil end
-function GetInboxItem(i, s) return "n", inbox[i].items[s] end
+-- an item is an itemID, or { itemID, count }
+function GetInboxItem(i, s)
+    local it = inbox[i].items[s]
+    if type(it) == "table" then return "Item " .. it[1], it[1], nil, it[2] end
+    return "n", it, nil, 1
+end
 -- The server answers after a moment. refuse is an item it keeps, SILENT never answers.
 local function server(i, f)
     taken = taken + 1
@@ -141,6 +153,23 @@ C_Container = {
     CalculateTotalNumberOfFreeBagSlots = function() return FREE end,
     GetContainerNumSlots = function(b) return bags[b] and 20 or 0 end,
     GetContainerItemInfo = function(b, s) return bags[b] and bags[b][s] end,
+    SplitContainerItem = function(b, s, n)
+        bags[b][s].isLocked = true
+        SPLIT, CURSOR = { b, s, n }, true
+    end,
+    -- drops the split stack in an empty slot; it lands a moment later
+    PickupContainerItem = function(b, s)
+        local sp = SPLIT
+        if not sp or bags[b][s] then return end
+        SPLIT, CURSOR = nil, false
+        local from = bags[sp[1]][sp[2]]
+        bags[b][s] = { itemID = from.itemID, stackCount = sp[3], isLocked = true }
+        from.stackCount = from.stackCount - sp[3]
+        C_Timer.After(0.3, function()
+            from.isLocked = false
+            if bags[b][s] then bags[b][s].isLocked = false end
+        end)
+    end,
     UseContainerItem = function(b, s)
         local i = bags[b][s]
         if not SendMailFrame:IsVisible() then used[#used + 1] = i.itemID return end
@@ -193,6 +222,7 @@ local function send(lag)
     for _, p in pairs(sent) do bags[p[1]][p[2]].isLocked = not lag end
     fire("MAIL_SEND_SUCCESS")
     SendMailNameEditBox:SetText("")
+    SendMailSubjectEditBox:SetText("")
     local function empty() for _, p in pairs(sent) do bags[p[1]][p[2]] = nil end end
     if lag then C_Timer.After(lag, empty) else empty() end
 end
@@ -213,13 +243,17 @@ local function fresh(db)
     InboxFrame._shown, OpenAllMail.on = false, true
     OpenAllMail.IsEnabled = function(self) return self.on end
     MailFrame, SendMailFrame, SendMailNameEditBox = obj(), obj(), obj()
+    SendMailSubjectEditBox, SendMailMoney, SendMailCODButton = obj(), obj(), obj()
+    SendMailMoneyGold, SendMailMoneySilver, SendMailMoneyCopper = obj(), obj(), obj()
+    SendMailCODButton.GetChecked = function() return CODON end
+    COPPER, CODON, SPLIT = 0, false, nil
     SendMailMailButton = obj()
     SendMailFrame.parent, SendMailFrame._shown = MailFrame, false
     SendMail = function() end
     HandleModifiedItemClick = function() end
     PostmannDB = db
     ns = {}
-    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Panel", "Inbox", "GroupsUI", "SettingsUI", "QueueUI" }) do
+    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Subject", "Panel", "Inbox", "GroupsUI", "SettingsUI", "QueueUI", "InboxItemsUI" }) do
         assert(loadfile(DIR .. "/" .. f .. ".lua"))("Postmann", ns)
     end
     fire("ADDON_LOADED", "Postmann")
@@ -1512,6 +1546,317 @@ test("queue: each character its own, and repair", function()
     ME, ME2 = "Other", "Me"
     fire("PLAYER_LOGIN")
     eq(queued("A B"), "") eq(queued("X Y"), "8")
+end)
+test("queue: an amount, with a split stack for the last part", function()
+    stacks(3, 7)                                      -- 60 of item 7, 20 a stack
+    ns.QueueAdd("A B", 7)
+    ns.QueueSetCount("A B", 7, 25)
+    eq(ns.QueueCount(ns.QueueFor("A B"), 7), 25)
+    open()
+    eq(ns.panel.post.text:GetText(), "Post queue (2)")
+    ns.PostQueue() advance(3)
+    eq(count(), 2) eq(select(4, GetSendMailItem(2)), 5, "five split off")
+    eq(bags[0][2].stackCount, 15, "the rest stays")
+    eq(CURSOR, false)
+    send() advance(3)
+    eq(ns.QueueFor("A B"), nil, "25 sent")
+    eq(count(), 0)
+end)
+test("queue: 111 of seven stacks of 20, and a full bag", function()
+    stacks(7, 7)
+    ns.QueueAdd("A B", 7)
+    ns.QueueSetCount("A B", 7, 111)
+    open()
+    ns.PostQueue() advance(3)
+    local t = {}
+    for i = 1, 12 do if mail[i] then t[#t + 1] = select(4, GetSendMailItem(i)) end end
+    eq(table.concat(t, ","), "20,20,20,20,20,11")
+    send() advance(3)
+    eq(ns.QueueFor("A B"), nil)
+    -- no empty slot: the whole stacks only
+    fresh()
+    stacks(40, 7)
+    ns.QueueAdd("A B", 7)
+    ns.QueueSetCount("A B", 7, 30)
+    open()
+    ns.PostQueue() advance(3)
+    eq(count(), 1)
+    eq(said("no empty slot"), true)
+end)
+test("queue: an amount over more mails goes down as it is sent", function()
+    stacks(14, 7)
+    ns.QueueAdd("A B", 7)
+    ns.QueueSetCount("A B", 7, 250)
+    open()
+    ns.PostQueue() advance(3)
+    eq(count(), 12)
+    send() advance(0.01)
+    eq(ns.QueueCount(ns.QueueFor("A B"), 7), 10)
+    advance(3)
+    eq(count(), 1) eq(select(4, GetSendMailItem(1)), 10)
+    send() advance(3)
+    eq(ns.QueueFor("A B"), nil)
+end)
+test("queue: an amount above what you have, and back to all", function()
+    stacks(2, 7)
+    ns.QueueAdd("A B", 7)
+    ns.QueueSetCount("A B", 7, 99)
+    ns.QueueSetCount("A B", 7, "0")
+    eq(ns.QueueCount(ns.QueueFor("A B"), 7), nil)
+    ns.QueueSetCount("A B", 7, 99)
+    open()
+    ns.PostQueue() advance(3)
+    eq(count(), 2)
+    send() advance(3)
+    eq(ns.QueueFor("A B"), nil, "nothing more in the bags")
+end)
+test("queue: the amount is typed in the window and saved", function()
+    stacks(2, 7)
+    ns.QueueAdd("Perry Porter", 7)
+    ns.ToggleFavorite("Perry Porter")
+    ns.ToggleQueue()
+    ns.queueNames[2]._s.OnClick(ns.queueNames[2], "LeftButton")
+    local r = ns.queueItems[1]
+    eq(r.count:GetText(), 40)
+    r.amount._s.OnClick(r.amount, "LeftButton")
+    eq(ns.queueWindow.amount:GetText(), "40")
+    ns.queueWindow.amount:SetText("15")
+    ns.queueWindow.amount._s.OnEnterPressed(ns.queueWindow.amount)
+    eq(r.count:GetText(), 15)
+    local db = PostmannDB
+    fresh(db)
+    eq(ns.QueueCount(ns.QueueFor("Perry Porter"), 7), 15, "kept")
+    db.queue["Brave Miller"]["perry porter"].counts = { [7] = "x", [8] = 3 }
+    fresh(db)
+    eq(ns.QueueFor("Perry Porter").counts, nil, "repaired")
+    ns.ToggleQueue()
+    ns.queueNames[2]._s.OnClick(ns.queueNames[2], "LeftButton")
+    r.amount._s.OnClick(r.amount, "RightButton")
+    eq(ns.QueueFor("Perry Porter"), nil, "right-click on the number takes it out")
+end)
+test("gold subject", function()
+    eq(ns.GoldText(125003), "12g 50s 3c") eq(ns.GoldText(500), "5s")
+    open()
+    local s = SendMailSubjectEditBox
+    COPPER = 125000
+    SendMailMoneyGold:SetText("12")
+    eq(s:GetText(), "12g 50s")
+    COPPER = 0
+    SendMailMoneyGold:SetText("")
+    eq(s:GetText(), "")
+    -- your own subject stays
+    s:SetText("Rent")
+    COPPER = 10000
+    SendMailMoneyGold:SetText("1")
+    eq(s:GetText(), "Rent")
+    s:SetText("")
+    SendMailMoneyGold:SetText("1")
+    eq(s:GetText(), "1g")
+    -- COD is not gold sent
+    CODON = true
+    SendMailCODButton._s.OnClick()
+    eq(s:GetText(), "")
+    CODON = false
+    SendMailCODButton._s.OnClick()
+    eq(s:GetText(), "1g")
+    -- an item came: its name, as the game would write
+    stacks(1, 7) click(0, 1) advance(1)
+    ns.subjectEvents._s.OnEvent()
+    eq(s:GetText(), "Item 7")
+    PostmannDB.goldSubject = false
+    s:SetText("")
+    SendMailMoneyGold:SetText("2")
+    eq(s:GetText(), "")
+end)
+test("inbox items: the list, all of one item", function()
+    inbox = {
+        { subject = "a", items = { { 7, 20 }, { 8, 5 } } },
+        { subject = "b", items = { { 7, 15 } }, money = 100 },
+        { subject = "cod", items = { { 7, 20 } }, cod = 500 },
+        { subject = "c", items = { { 9, 1 } } },
+    }
+    openInbox()
+    local list = ns.MailItems()
+    eq(#list, 3)
+    eq(list[1].item, 7) eq(list[1].total, 35) eq(list[1].mails, 2) eq(list[1].stacks, 2)
+    ns.mailItemsTab._s.OnClick()
+    local w = ns.mailItemsWindow
+    eq(w:IsShown(), true)
+    eq(ns.mailItemRows[1].count:GetText(), 35)
+    -- a click only chooses
+    ns.mailItemRows[1]._s.OnClick(ns.mailItemRows[1])
+    advance(3)
+    eq(taken, 0)
+    eq(ns.mailItemsChosen[7], true)
+    eq(w.take.text:GetText(), "Take (1)")
+    ns.mailItemRows[1]._s.OnClick(ns.mailItemRows[1])
+    eq(ns.mailItemsChosen[7], nil, "click again: not chosen")
+    -- shift-click takes at once
+    SHIFT = true
+    ns.mailItemRows[1]._s.OnClick(ns.mailItemRows[1])
+    SHIFT = false
+    advance(3)
+    eq(said("took 35 Item 7"), true)
+    eq(left(), "a|b|cod|c", "the gold and the other item stay")
+    eq(inbox[2].money, 100)
+    eq(#inbox[1].items, 1)
+    eq(ns.mailItemRows[1].text:GetText(), "Item 8")
+    eq(ns.mailItemsTab:IsShown(), false, "the list is open")
+    w:Hide()
+    eq(ns.mailItemsTab:IsShown(), true)
+    ns.mailItemsTab._s.OnClick()
+    InboxFrame:Hide()
+    eq(w:IsShown(), false)
+    eq(ns.mailItemsTab:IsShown(), false)
+end)
+test("inbox items: a number of them", function()
+    inbox = {
+        { subject = "a", items = { { 7, 20 }, { 7, 20 } } },
+        { subject = "b", items = { { 7, 5 } } },
+        { subject = "c", items = { { 7, 10 } } },
+    }
+    openInbox()
+    ns.mailItemsTab._s.OnClick()
+    local r, w = ns.mailItemRows[1], ns.mailItemsWindow
+    r.amount._s.OnClick(r.amount)
+    eq(w.amount:GetText(), "55")
+    w.amount:SetText("25")
+    w.amount._s.OnEnterPressed(w.amount)
+    advance(3)
+    eq(taken, 0, "typing a number only chooses")
+    eq(r.count:GetText(), "25/55")
+    w.take._s.OnClick()
+    advance(3)
+    eq(said("took 25 Item 7."), true)
+    eq(ns.MailItems()[1].total, 30)
+    -- whole stacks: the 20 alone is closer than the 10 and then the 20
+    ns.InboxTakeItem(7, 12) advance(3)
+    eq(said("took 20 Item 7. Whole stacks only, so you got more Item 7 than you asked for."), true)
+    eq(left(), "c")
+    inbox = { { subject = "d", items = { { 7, 1 } } } }
+    FREE = 0
+    ns.InboxTakeItem(7) advance(3)
+    eq(said("Your bags are full"), true)
+end)
+test("inbox items: several at once", function()
+    inbox = {
+        { subject = "a", items = { { 7, 20 }, { 8, 5 } } },
+        { subject = "b", items = { { 7, 20 }, { 9, 3 } } },
+    }
+    openInbox()
+    ns.mailItemsTab._s.OnClick()
+    local w, rows = ns.mailItemsWindow, ns.mailItemRows
+    w.take._s.OnClick()
+    eq(said("click the items you want first"), true)
+    rows[1]._s.OnClick(rows[1])                       -- item 7
+    rows[3]._s.OnClick(rows[3])                       -- item 9
+    rows[1].amount._s.OnClick(rows[1].amount)
+    w.amount:SetText("20")
+    w.amount._s.OnEnterPressed(w.amount)
+    w.take._s.OnClick()
+    advance(3)
+    eq(said("took 20 Item 7, 3 Item 9."), true)
+    eq(#ns.MailItems(), 2)
+    eq(w.take.text:GetText(), "Take")
+end)
+test("class colors from the guild", function()
+    ns.ToggleFavorite("Guild Mate") ns.ToggleFavorite("Other One")
+    GUILDCLASS = "MAGE"
+    ns.rosterEvents._s.OnEvent()
+    local rows = ns.Rows()
+    eq(rows[2].name, "Guild Mate") eq(rows[2].class, "MAGE")
+    eq(rows[3].class, nil)
+    eq(ns.ClassOf("Brave Miller"), "DRUID", "own characters")
+    -- remembered when the roster says nothing
+    GUILDMATE = "Someone Else-Realm"
+    ns.rosterEvents._s.OnEvent()
+    eq(ns.ClassOf("guild mate"), "MAGE")
+    GUILDMATE, GUILDCLASS = nil, nil
+end)
+test("inbox items: the stacks closest to the number", function()
+    local function plan(counts, want)
+        local p = ns.PlanStacks(counts, want)
+        if not p then return "all" end
+        local t = {}
+        for size, n in pairs(p) do t[#t + 1] = size .. "x" .. n end
+        table.sort(t)
+        return table.concat(t, " ")
+    end
+    eq(plan({ 20, 4 }, 16), "20x1", "the 20, not 4 + 20")
+    eq(plan({ 20, 5, 4, 9 }, 16), "4x1 5x1 9x1", "18 is closer than 20")
+    local sum = 0
+    for size, n in pairs(ns.PlanStacks({ 20, 5, 4, 9, 7 }, 16)) do sum = sum + size * n end
+    eq(sum, 16, "exactly")
+    eq(plan({ 20, 20, 20 }, 45), "20x3")
+    eq(plan({ 20, 20 }, 40), "all")
+    eq(plan({ 20, 20 }, 99), "all")
+    -- in the mail
+    inbox = { { subject = "a", items = { { 7, 4 } } }, { subject = "b", items = { { 7, 20 } } } }
+    openInbox()
+    ns.InboxTakeItem(7, 16) advance(3)
+    eq(said("took 20 Item 7."), true)
+    eq(left(), "a")
+end)
+test("inbox items: search and take gold", function()
+    inbox = {
+        { subject = "a", items = { { 7, 20 } }, money = 500 },
+        { subject = "b", items = { { 8, 5 } } },
+        { subject = "cod", items = { { 9, 1 } }, cod = 100, money = 0 },
+        { subject = "c", money = 10000 },
+    }
+    openInbox()
+    ns.mailItemsTab._s.OnClick()
+    local w, rows = ns.mailItemsWindow, ns.mailItemRows
+    eq(rows[2]:IsShown(), true)
+    w.search:SetText("item 8")
+    eq(rows[1].text:GetText(), "Item 8") eq(rows[2]:IsShown(), false)
+    w.search:SetText("nothing")
+    eq(w.note:GetText(), "No items match the search.")
+    w.search:SetText("")
+    eq(ns.MailGoldToTake(), 10500)
+    eq(w.gold._enabled, true)
+    w.gold._s.OnClick()
+    advance(3)
+    eq(said("Take gold: 1 mail opened, 1g 5s."), true)
+    eq(left(), "a|b|cod", "the items stay")
+    eq(inbox[1].money, 0)
+    eq(w.gold._enabled, false)
+end)
+test("queue: an amount is remembered for the next time", function()
+    stacks(3, 7)
+    ns.QueueAdd("A B", 7)
+    ns.QueueSetCount("A B", 7, 25)
+    ns.QueueRemove("A B", 7)
+    ns.QueueAdd("a b", 7)
+    eq(ns.QueueCount(ns.QueueFor("A B"), 7), 25)
+    ns.QueueAdd("C D", 7)
+    eq(ns.QueueCount(ns.QueueFor("C D"), 7), nil, "per name")
+    -- sent: the amount goes down, but 25 comes back next time
+    open()
+    ns.PostQueue() advance(3)
+    send() advance(3)
+    eq(ns.QueueFor("A B"), nil)
+    local db = PostmannDB
+    fresh(db)
+    ns.QueueAdd("A B", 7)
+    eq(ns.QueueCount(ns.QueueFor("A B"), 7), 25)
+    -- back to all forgets it
+    ns.QueueSetCount("A B", 7, 0)
+    ns.QueueRemove("A B", 7)
+    ns.QueueAdd("A B", 7)
+    eq(ns.QueueCount(ns.QueueFor("A B"), 7), nil)
+end)
+test("inbox items: as tall as the mail window", function()
+    inbox = {}
+    local m = { subject = "a", items = {} }
+    for id = 1, 16 do m.items[id] = { id, 1 } end
+    inbox[1] = m
+    MailFrame.GetHeight = function() return 424 end
+    openInbox()
+    ns.mailItemsTab._s.OnClick()
+    eq(ns.mailItemRows[14]:IsShown(), true)
+    eq(ns.mailItemRows[15]:IsShown(), false, "14 rows fit")
+    MailFrame.GetHeight = nil
 end)
 test("Esc closes the windows", function()
     ns.ToggleGroups()

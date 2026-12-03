@@ -71,19 +71,44 @@ end
 ---------------------------------------------------------------------------
 local guard, armed, guild
 
+-- [key] = the class ("MAGE"), or true when the roster doesn't say. Read again when the roster changes.
 local function GuildNames()
     if guild then return guild end
     guild = {}
     if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
         for i = 1, GetNumGuildMembers() or 0 do
-            local name = GetGuildRosterInfo(i)
+            local name, _, _, _, _, _, _, _, _, _, class = GetGuildRosterInfo(i)
             if not ns.IsSecret(name) and type(name) == "string" then
                 local key = ns.Key(name:match("^([^%-]+)"))
-                if key then guild[key] = true end
+                if ns.IsSecret(class) or type(class) ~= "string" or class == "" then class = nil end
+                if key then guild[key] = class or true end
             end
         end
     end
     return guild
+end
+
+local roster = CreateFrame("Frame")
+ns.rosterEvents = roster
+roster:RegisterEvent("GUILD_ROSTER_UPDATE")
+roster:SetScript("OnEvent", function()
+    guild = nil
+    if ns.RefreshPanel then ns.RefreshPanel() end
+end)
+
+-- The class of a name: your own characters, then the guild, then what the guild said before. nil when unknown.
+function ns.ClassOf(name)
+    local char = ns.db.chars[name]
+    if char and char.class then return char.class end
+    local key = ns.Key(name)
+    if not key then return nil end
+    local class = GuildNames()[key]
+    if type(class) == "string" then
+        -- remembered, so the color stays when they leave or the roster isn't loaded yet
+        ns.db.classes[key] = class
+        return class
+    end
+    return ns.db.classes[key]
 end
 
 function ns.IsNewName(name)

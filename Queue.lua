@@ -1,7 +1,10 @@
 -- Postmann - Queue.lua
 -- Things to mail, put together away from a mailbox. Each of your characters has its own queue, since the items are
 -- in its bags. An entry means all stacks of the item, and it leaves the queue when the last of them is sent.
--- db.queue[character][key of the recipient] = { name =, items = { [itemID] = name or true } }
+-- With an amount it means that many, and it leaves the queue when they are sent.
+-- db.queue[character][key of the recipient] = { name =, items = { [itemID] = name or true }, counts = { [itemID] = n } }
+-- The amount you chose is kept, so the same item queued again for the same name gets it back:
+-- db.amounts[character][key of the recipient][itemID] = n
 
 local ADDON, ns = ...
 
@@ -33,10 +36,15 @@ function ns.RepairQueue()
                 id = tonumber(id)
                 if id and id > 0 then items[id] = type(name) == "string" and name or true end
             end
+            local counts = {}
+            for id, n in pairs(type(q) == "table" and type(q.counts) == "table" and q.counts or {}) do
+                id, n = tonumber(id), tonumber(n)
+                if id and items[id] and n and n >= 1 then counts[id] = math.floor(n) end
+            end
             local name = type(q) == "table" and ns.Clean(q.name)
             if name and type(me) == "string" and next(items) ~= nil then
                 good[me] = good[me] or {}
-                good[me][ns.Key(name)] = { name = name, items = items }
+                good[me][ns.Key(name)] = { name = name, items = items, counts = next(counts) and counts or nil }
             end
         end
     end
@@ -57,9 +65,56 @@ function ns.Queues()
     return list
 end
 
+-- The amount last chosen for an item to a name, or nil
+local function Remembered(key, itemID)
+    local mine = ns.me and ns.db.amounts[ns.me]
+    local n = type(mine) == "table" and type(mine[key]) == "table" and tonumber(mine[key][itemID])
+    return n and n >= 1 and math.floor(n) or nil
+end
+
+local function Remember(key, itemID, n)
+    if not ns.me then return end
+    local all = ns.db.amounts
+    if n then
+        if type(all[ns.me]) ~= "table" then all[ns.me] = {} end
+        if type(all[ns.me][key]) ~= "table" then all[ns.me][key] = {} end
+        all[ns.me][key][itemID] = n
+    elseif type(all[ns.me]) == "table" and type(all[ns.me][key]) == "table" then
+        all[ns.me][key][itemID] = nil
+        if next(all[ns.me][key]) == nil then all[ns.me][key] = nil end
+    end
+end
+
 local function Prune(key)
     local q = Mine()[key]
+    if q and q.counts then
+        for id in pairs(q.counts) do
+            if not q.items[id] then q.counts[id] = nil end
+        end
+        if next(q.counts) == nil then q.counts = nil end
+    end
     if q and next(q.items) == nil then Mine()[key] = nil end
+end
+
+-- How many of an item are queued: a number, or nil for all of it
+function ns.QueueCount(q, itemID)
+    return q and q.counts and q.counts[itemID] or nil
+end
+
+-- n: a number, or nil (or 0) for all of it
+function ns.QueueSetCount(name, itemID, n)
+    local q = ns.QueueFor(name)
+    if not (q and q.items[itemID]) then return end
+    n = tonumber(n)
+    n = n and math.floor(n) or nil
+    Remember(ns.Key(name), itemID, n and n >= 1 and n or nil)
+    if n and n >= 1 then
+        q.counts = q.counts or {}
+        q.counts[itemID] = n
+    elseif q.counts then
+        q.counts[itemID] = nil
+    end
+    Prune(ns.Key(name))
 end
 
 -- Returns true when it was new
@@ -70,6 +125,11 @@ function ns.QueueAdd(name, itemID, link)
     local q = mine[key] or { name = name, items = {} }
     if q.items[itemID] then return false end
     q.items[itemID] = link and link:match("%[(.-)%]") or true
+    local n = Remembered(key, itemID)
+    if n then
+        q.counts = q.counts or {}
+        q.counts[itemID] = n
+    end
     mine[key] = q
     return true
 end
@@ -112,11 +172,16 @@ function ns.QueueGroups(name)
     end), #ticked
 end
 
--- Stacks of a queue that are in the bags
+-- Stacks of a queue that are in the bags. With an amount, about as many stacks as it takes.
 function ns.QueueStacks(q, found)
     local n = 0
     for id in pairs(q.items) do
-        if found[id] then n = n + found[id].stacks end
+        local f, want = found[id], ns.QueueCount(q, id)
+        if f and want and f.total > 0 then
+            n = n + math.min(f.stacks, math.ceil(want * f.stacks / f.total))
+        elseif f then
+            n = n + f.stacks
+        end
     end
     return n
 end
@@ -165,22 +230,38 @@ function ns.PostQueue(auto)
         ns.SetRecipient(q.name)
     end
     posting = ns.Key(q.name)
-    ns.Attach({ { group = q, label = "the queue" } }, "the queue")
+    local limit = {}
+    for id, n in pairs(q.counts or {}) do limit[id] = n end
+    ns.Attach({ { group = q, label = "the queue", limit = limit } }, "the queue")
 end
 
--- The mail is on its way: what is attached, and has no more stacks in the bags, is done when it arrives
+-- The mail is on its way: what is attached, and has no more stacks in the bags, is done when it arrives.
+-- An item with an amount is done when that many are sent; until then the amount goes down.
 function ns.QueueSending(name)
     clearing = nil
     local q = ns.QueueFor(name)
     if not q then return end
-    local found, items = ns.BagItems(), {}
+    local found, sent = ns.BagItems(), {}
     for i = 1, ATTACHMENTS_MAX_SEND or 12 do
         if HasSendMailItem(i) then
-            local _, id = GetSendMailItem(i)
-            if not ns.IsSecret(id) and id and q.items[id] and not found[id] then items[#items + 1] = id end
+            local _, id, _, n = GetSendMailItem(i)
+            if not ns.IsSecret(id) and id and q.items[id] then
+                n = not ns.IsSecret(n) and tonumber(n) or 1
+                sent[id] = (sent[id] or 0) + n
+            end
         end
     end
-    clearing = { key = ns.Key(name), items = items }
+    local items, less = {}, {}
+    for id, n in pairs(sent) do
+        local want = ns.QueueCount(q, id)
+        -- a split stack only happens for the last ones, so with some still to go no stack was split
+        if not found[id] or (want and want - n <= 0) then
+            items[#items + 1] = id
+        elseif want then
+            less[id] = want - n
+        end
+    end
+    clearing = { key = ns.Key(name), items = items, less = less }
 end
 
 function ns.QueueFailed() clearing = nil end
@@ -193,6 +274,12 @@ function ns.QueueSent(name)
         local q = Mine()[key]
         for _, id in ipairs(c.items) do
             if q then q.items[id] = nil end
+        end
+        for id, n in pairs(c.less) do
+            if q and q.items[id] then
+                q.counts = q.counts or {}
+                q.counts[id] = n
+            end
         end
         Prune(key)
     end

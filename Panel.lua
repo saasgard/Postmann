@@ -358,6 +358,7 @@ end
 -- for Inbox.lua, GroupsUI.lua and SettingsUI.lua
 ns.Skin, ns.Text, ns.Tip, ns.Button, ns.Bar = Skin, Text, Tip, Button, Bar
 ns.FillColor, ns.Border, ns.CheckButton, ns.TickBox = Fill, Border, CheckButton, TickBox
+ns.HasAtlas, ns.TAB_W, ns.TAB_H, ns.TUCK = HasAtlas, TAB_W, TAB_H, TUCK
 
 local function MakeRow(parent, i)
     local r = CreateFrame("Button", nil, parent)

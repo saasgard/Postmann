@@ -1,3 +1,11 @@
+# Postmann 1.3.0
+
+- A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself is left alone. It can be turned off in Settings.
+- In the queue, click the number beside an item to send only some of it. The last part is split off a stack into an empty bag slot, so you need one free. The amount goes down as mails go out, and the next time you queue the same item for the same name it has the same amount.
+- A tab on the side of the inbox lists every item in your mail. Click items to choose them, click the number to choose how many, then press Take. Shift-click takes an item at once. Mail gives whole stacks, so you can get a few more than the number. COD and GM mail is left out. When you ask for a number, it takes the stacks that come closest to it.
+- The item list has a search box, and Take gold takes the gold out of your mail and leaves the items.
+- Names of people in your guild get their class color in the list. Postmann remembers it, so the color stays if they leave the guild.
+
 # Postmann 1.2.0
 
 - Every mail in the inbox has a box to tick. The arrow beside Open All can open the ticked mail or send it back. Shift-click a box to tick the whole page. Only mail from players can be returned.

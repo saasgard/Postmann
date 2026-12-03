@@ -30,17 +30,25 @@ In the groups window you can drag items in from your bags, move or copy them bet
 
 Put things together while you are out in the world. Open the queue with `/pm queue`, choose a name, and click or drag items from your bags. When you get to a mailbox, press Post queue and it fills the mails one after the other. You press Send, and the items leave the queue as they are sent.
 
+Don't want to send all of it? Click the number beside an item and type how many. Postmann splits the last stack for you, so keep one bag slot free. The amount is remembered for the next time you queue that item for the same person.
+
 ## Opening mail
 
 The small arrow beside Open All has All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each. COD mail and mail from a GM is left for you to open. Above the list you see how many mails you have, how many are waiting when the inbox is full, and how much gold is in them.
 
 Tick the mails you want, and the same arrow opens them or sends them back. Shift-click a box to tick the whole page.
 
+## Items in the mail
+
+The tab on the side of the inbox opens a list of every item in your mail, added up, so you don't have to look through mail after mail. Click the items you want, type how many if you don't want all of it, and press Take. Shift-click takes one at once. Mail gives whole stacks, so Postmann picks the stacks that come closest to your number. There is a search box, and Take gold takes only the gold.
+
 ## Good to know
 
 - The first time you send to a name you haven't mailed before, you have to press Send twice. It catches typos, and you can turn it off in Settings.
 - After you drop an item from your bags on a group, it stays in your hand and you put it back yourself. If an addon does that for you, the game can block your action bars in combat.
 - Your own characters show up in the list after you have logged in on them once with Postmann.
+- A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write stays.
+- Guild members get their class color in the list.
 - It looks like the game's own mail window. A flat modern look is in Settings.
 - If another addon uses Alt + right-click in your bags, you can change the keys in Settings.
 

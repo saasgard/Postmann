@@ -20,10 +20,18 @@ The first time you send to a name that isn't one of your characters, favorites o
 
 The queue is for things you want to mail later. `/pm queue` opens it anywhere: choose a name, then use the same clicks in your bags, drag items in, or press From groups. At a mailbox, Post queue fills the mail for the name in the To field, or the next name with something queued. You press Send for each mail. Items leave the queue when they are sent. Each of your characters has its own queue.
 
+Click the number beside a queued item to send only some of it. The last part is split off a stack into an empty bag slot, so keep one free. The amount goes down as mails go out, and the next time you queue the same item for the same name it gets the same amount.
+
 `/pm` or the Settings button opens the settings. There you can change the clicks, turn off the warning, see the never-mail list, choose the groups for each name away from a mailbox, and switch between the game's own style and a flat modern one.
 
 On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Above the mails you see how many there are and how much gold is in them. When the inbox is full it also says how many are shown and how many are still waiting on the server. Click the arrow again to stop.
 
 Each mail in the inbox has a box to tick. The same arrow then opens the ticked mail, returns it to the sender, or unticks it all. Shift-click a box to tick or untick the whole page. Only mail from players can be returned, not mail from the auction house. COD and GM mail is never opened. You can turn the boxes off in the settings.
+
+The tab with the letter on the side of the inbox opens a list of every item in your mail. Click items to choose them, click the number to choose how many, and press Take. Shift-click takes an item at once. Mail gives whole stacks, so Postmann takes the stacks that come closest to the number. The search box finds an item in a long list, and Take gold takes the gold and leaves the items. COD and GM mail is left out.
+
+A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself stays. You can turn this off in the settings.
+
+People in your guild get their class color in the list.
 
 Drag the list to move it. `/pm reset` puts it back.

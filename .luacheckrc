@@ -10,5 +10,6 @@ read_globals = {
     "IsControlKeyDown", "IsAltKeyDown", "IsShiftKeyDown", "UIParent", "GameTooltip", "RAID_CLASS_COLORS", "wipe",
     "NineSliceUtil", "C_Item", "GetCursorInfo", "GetCursorPosition", "IsMouseButtonDown", "C_Item", "SendMailMailButton", "IsInGuild", "GetNumGuildMembers", "GetGuildRosterInfo", "PlaySound", "SOUNDKIT", "C_Mail", "InboxFrame", "OpenAllMail", "GetSendMailItem", "InboxTooMuchMail", "GetMoneyString", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxNumItems",
     "GetInboxItem", "HasInboxItem", "TakeInboxItem", "TakeInboxMoney", "ATTACHMENTS_MAX_RECEIVE", "GetTime", "BackdropTemplateMixin", "GameFontNormal", "GameFontNormalSmall", "GameFontHighlight",
-    "GameFontHighlightSmall", "time", "InboxItemCanDelete", "ReturnInboxItem", "INBOXITEMS_TO_DISPLAY", "InboxFrame_Update",
+    "GameFontHighlightSmall", "time", "InboxItemCanDelete", "ReturnInboxItem", "INBOXITEMS_TO_DISPLAY", "InboxFrame_Update", "SendMailSubjectEditBox", "SendMailMoney",
+    "SendMailCODButton", "MoneyInputFrame_GetCopper", "ClearCursor", "_G",
 }

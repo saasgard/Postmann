@@ -8,8 +8,9 @@ local AFTER_SEND = 0.5    -- the sent items need a moment to leave the bags
 local MAX_WAITS = 10
 
 local wants = {}          -- what is still to be added, in order: { item = itemID }, { kind = "7:5" } or { group = }, with a label
+                          -- and for the queue limit = { [itemID] = how many are still to be added }
 local tried = {}          -- ["bag:slot"] = true, in this run
-local run                 -- the run going on: { start =, refill =, retried =, waits =, label =, first = }
+local run                 -- the run going on: { start =, refill =, retried =, waits =, label =, first =, split = }
 local mailTo              -- who the first mail of a longer row of mails went to
 ns.wants = wants
 
@@ -34,7 +35,24 @@ end
 local function CanAttach(bag, slot, want)
     local info = C_Container.GetContainerItemInfo(bag, slot)
     if not info or not info.itemID or info.isLocked or info.isBound then return false end
+    if want.limit and want.limit[info.itemID] and want.limit[info.itemID] <= 0 then return false end
     return not ns.IsNever(info.itemID) and Matches(want, info.itemID)
+end
+
+-- Splitting a stack needs both of these
+local function CanSplit() return C_Container.SplitContainerItem ~= nil and C_Container.PickupContainerItem ~= nil end
+
+-- An empty slot in a plain bag (not a herb or soul bag) for a split stack
+local function EmptySlot()
+    for bag = 0, LastBag() do
+        local _, family = 0, 0
+        if C_Container.GetContainerNumFreeSlots then _, family = C_Container.GetContainerNumFreeSlots(bag) end
+        if (family or 0) == 0 then
+            for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+                if not C_Container.GetContainerItemInfo(bag, slot) then return bag, slot end
+            end
+        end
+    end
 end
 
 local function FindNext(want, first)
@@ -48,14 +66,23 @@ local function FindNext(want, first)
     end
 end
 
--- Stacks of the wanted items that are still in the bags
+-- Stacks of the wanted items that are still in the bags; with a limit only the stacks it takes
 local function Left()
-    local n = 0
+    local n, rest = 0, {}
     for bag = 0, LastBag() do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-            for _, want in ipairs(wants) do
+            for w, want in ipairs(wants) do
                 if CanAttach(bag, slot, want) then
-                    n = n + 1
+                    local info = C_Container.GetContainerItemInfo(bag, slot)
+                    local limit = want.limit and want.limit[info.itemID]
+                    if limit then
+                        local k = w .. ":" .. info.itemID
+                        rest[k] = rest[k] or limit
+                        if rest[k] > 0 then n = n + 1 end
+                        rest[k] = rest[k] - (info.stackCount or 1)
+                    else
+                        n = n + 1
+                    end
                     break
                 end
             end
@@ -99,6 +126,7 @@ local function Finish()
     end
     run = nil
     wipe(tried)
+    if r.unsplit then ns.Print(r.unsplit) end
     if left > 0 and full then
         if added > 0 then
             ns.Print(("added %s, %d left. Press Send and the next ones are added."):format(Stacks(added), left))
@@ -117,15 +145,61 @@ local function Finish()
     Clear()
 end
 
+local function Holding() return CursorHasItem and CursorHasItem() end
+
+-- Part of a stack. A split stack can't go from the cursor into the mail, so it goes into an empty bag slot
+-- first, and is attached from there when it has landed: { bag =, slot =, id =, n =, placed = }
+local SPLIT_WAITS = 30    -- steps of 0.1 s
+
+local function Split(bag, slot, id, n)
+    local eb, es = EmptySlot()
+    if not eb then
+        run.unsplit = "your bags have no empty slot, so the last part of an amount was left out."
+        return
+    end
+    C_Container.SplitContainerItem(bag, slot, n)
+    run.split = { bag = eb, slot = es, id = id, n = n, waits = 0 }
+end
+
+-- Returns true while the split stack is still on its way
+local function SplitStep()
+    local sp = run.split
+    sp.waits = sp.waits + 1
+    if not sp.placed then
+        if Holding() then
+            C_Container.PickupContainerItem(sp.bag, sp.slot)
+            sp.placed = true
+        elseif sp.waits > SPLIT_WAITS then
+            run.split, run.unsplit = nil, "the stack could not be split, so the last part of an amount was left out."
+        end
+        return
+    end
+    local info = C_Container.GetContainerItemInfo(sp.bag, sp.slot)
+    if info and info.itemID == sp.id and not info.isLocked then
+        run.split = nil
+        tried[sp.bag .. ":" .. sp.slot] = true
+        C_Container.UseContainerItem(sp.bag, sp.slot)
+    elseif sp.waits > SPLIT_WAITS then
+        if Holding() and ClearCursor then ClearCursor() end
+        run.split, run.unsplit = nil, "the split stack did not show up in your bags, so it was not added."
+    end
+end
+
 -- One stack at a time. Everything is checked again before each one: with the Send tab closed the same call
 -- would use the item.
 function Step()
-    if not ns.OnSendTab() then return ns.AttachStop() end
+    if not ns.OnSendTab() then
+        if run and run.split and not run.split.placed and Holding() and ClearCursor then ClearCursor() end
+        return ns.AttachStop()
+    end
     if InCombatLockdown() then
+        if run.split and not run.split.placed and Holding() and ClearCursor then ClearCursor() end
         ns.AttachStop()
         return ns.Print("stopped, you are in combat.")
     end
-    if CursorHasItem and CursorHasItem() then
+    if run.split then
+        SplitStep()
+    elseif Holding() then
         run.waits = run.waits + 1
         if run.waits > MAX_WAITS then
             ns.AttachStop()
@@ -134,14 +208,30 @@ function Step()
     elseif Attached() >= MaxAttach() then
         return Finish()
     else
-        local bag, slot
+        local bag, slot, from
         for _, want in ipairs(wants) do
             bag, slot = FindNext(want, run.first)
-            if bag then break end
+            if bag then
+                from = want
+                break
+            end
         end
         if not bag then return Finish() end
         tried[bag .. ":" .. slot] = true
-        C_Container.UseContainerItem(bag, slot)
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        local id, size = info.itemID, info.stackCount or 1
+        local limit = from.limit and from.limit[id]
+        if limit and size > limit then
+            from.limit[id] = 0
+            if CanSplit() then
+                Split(bag, slot, id, limit)
+            else
+                run.unsplit = "this client can't split a stack, so the last part of an amount was left out."
+            end
+        else
+            if limit then from.limit[id] = limit - size end
+            C_Container.UseContainerItem(bag, slot)
+        end
     end
     if run then Again(run, STEP) end
 end
