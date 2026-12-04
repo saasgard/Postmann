@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 16001, 120107
 ## Title: Postmann
 ## Notes: Keeps the recipient, adds all of an item with one click, and mails your own groups of items to your alts.
 ## Author: Skeide

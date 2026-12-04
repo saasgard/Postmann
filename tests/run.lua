@@ -1271,7 +1271,7 @@ test("tick mail and open it", function()
     eq(box(1):IsShown(), true) eq(box(1).check:IsShown(), false)
     tickBox(1) tickBox(5)
     eq(box(1).check:IsShown(), true) eq(box(5).check:IsShown(), true) eq(box(2).check:IsShown(), false)
-    eq(ns.InboxLine(), "|cffffffff10|r mails    |cffffffff2|r ticked    Gold: |cffffffff1g 26s 45c|r")
+    eq(ns.InboxLine(), "|cffffffff10|r mails    Gold: |cffffffff1g 26s 45c|r")
     local all, open, back = ns.TickedCounts()
     eq(all, 2) eq(open, 2) eq(back, 1)
     ns.InboxTicked("open") advance(20)
@@ -1357,20 +1357,73 @@ test("gold in the inbox", function()
     ns.InboxStart("sold") advance(10)
     g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
     advance(0.1)
-    eq(g.text:GetText(), "|cffffffff8|r mails    Gold: |cffffffff2s|r")
+    eq(g.text:GetText(), "|cffffffff8|r mails    Gold: |cffffffff2s|r    Refresh |cffffffff0:15|r")
     LATER = 30
     GetMoneyString = function(v) return "<" .. v .. ">" end
     InboxTooMuchMail = obj()
     g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
     advance(0.1)
-    eq(g.text:GetText(), "|cffffffff38|r mails, |cffffffff8|r shown, |cffffffff30|r waiting    Gold: |cffffffff<200>|r")
+    eq(g.text:GetText(), "|cffffffff38|r mails, |cffffffff8|r shown, |cffffffff30|r waiting    Gold: |cffffffff<200>|r    Refresh |cffffffff0:15|r")
     GetMoneyString, InboxTooMuchMail, LATER = nil, nil, 0
     inbox = { { subject = "a" } }
     g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
     advance(0.1)
-    eq(g.text:GetText(), "|cffffffff1|r mail")
+    eq(g.text:GetText(), "|cffffffff1|r mail    Refresh |cffffffff0:15|r")
     InboxFrame:Hide()
     eq(g:IsShown(), false)
+end)
+test("the refresh countdown on the mail picture", function()
+    CheckInbox = function() end
+    fill()
+    MailFramePortrait = obj()
+    openInbox()
+    local g, f = ns.inboxGold, ns.refreshPortrait
+    eq(f ~= nil, true)
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    advance(3.1) g._s.OnUpdate(g, 1)
+    eq(f.tens:GetText() .. f.ones:GetText(), "12")
+    eq(g.text:GetText():match("Refresh"), nil, "not in the line")
+    advance(12) g._s.OnUpdate(g, 1)
+    eq(f.tens:GetText() .. f.ones:GetText(), "15", "asked again at zero, so a new round")
+    InboxFrame:Hide()
+    eq(f:IsShown(), false)
+    MailFramePortrait, CheckInbox = nil, nil
+end)
+test("the inbox refresh countdown", function()
+    local asked = 0
+    CheckInbox = function() asked = asked + 1 end
+    fill()
+    LATER = 30
+    openInbox()
+    local g = ns.inboxGold
+    eq(ns.RefreshLeft(clock), nil, "unknown before the first list")
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    advance(0.1)
+    advance(2.9) g._s.OnUpdate(g, 1)
+    eq(g.text:GetText():match("Refresh (.*)$"), "|cffffffff0:12|r", "in the line without a picture")
+    -- taking mail makes both numbers smaller: not a fetch
+    table.remove(inbox, 1) LATER = 30
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    eq(math.ceil(ns.RefreshLeft(clock)), 12)
+    -- busy opening mail: wait
+    OpenAllMail.on = false
+    advance(20) g._s.OnUpdate(g, 1)
+    eq(asked, 0) eq(ns.RefreshLeft(clock), 0)
+    OpenAllMail.on = true
+    g._s.OnUpdate(g, 1)
+    eq(asked, 1) eq(ns.RefreshLeft(clock), 15)
+    -- the new list: more mail shown
+    advance(1)
+    inbox[#inbox + 1] = { subject = "new" } LATER = 29
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    eq(ns.RefreshLeft(clock), 15)
+    -- closing forgets the numbers, so the list after opening again counts as a fetch
+    InboxFrame:Hide()
+    advance(30)
+    openInbox()
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    eq(ns.RefreshLeft(clock), 15)
+    CheckInbox, LATER = nil, 0
 end)
 local function queued(name)
     local q, t = ns.QueueFor(name), {}

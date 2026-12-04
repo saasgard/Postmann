@@ -729,10 +729,53 @@ local function Build()
     BuildBoxes()
 end
 
--- How many mails, how many are ticked and the gold, on its own frame over the empty bar above the mails
+-- How many mails, the gold and the refresh countdown, on its own frame over the empty bar above the mails
 local gold
 
 local function White(v) return "|cffffffff" .. v .. "|r" end
+
+---------------------------------------------------------------------------
+-- When the inbox is fetched again. Retail and Forever send the mail list at most every 15 seconds
+-- (TradeSkillMaster uses 15 on both and 60 on the other Classic clients).
+-- A fetch shows as more mail shown or more mail in all; taking mail only makes both smaller.
+---------------------------------------------------------------------------
+ns.REFRESH = 15
+local fetched           -- GetTime() of the last fetch we know of
+local seen              -- { num =, total = } at the last MAIL_INBOX_UPDATE, nil until the first one after opening
+
+function ns.InboxUpdated(now)
+    local num, total = GetInboxNumItems()
+    num, total = num or 0, total or 0
+    if not seen or num > seen.num or total > seen.total then fetched = now end
+    seen = { num = num, total = total }
+end
+
+function ns.InboxForget() seen = nil end
+
+-- GetTime() of the last fetch, nil while unknown
+function ns.RefreshStart() return fetched end
+
+-- Seconds until the next fetch, nil while unknown
+function ns.RefreshLeft(now)
+    if not fetched then return nil end
+    -- the time passed first: fetched + REFRESH - now can land a hair over a whole second
+    return math.max(0, ns.REFRESH - (now - fetched))
+end
+
+-- At zero, ask for the list. Not while mail is being opened: the list would move under the job.
+function ns.RefreshTick(now)
+    local left = ns.RefreshLeft(now)
+    if not left or left > 0 or not CheckInbox then return end
+    if job or (OpenAllMail and not OpenAllMail:IsEnabled()) then return end
+    if C_Mail and C_Mail.IsCommandPending and C_Mail.IsCommandPending() then return end
+    CheckInbox()
+    fetched = now
+end
+
+local function Clock(sec)
+    sec = math.ceil(sec)
+    return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
+end
 
 function ns.InboxLine()
     local num, total = GetInboxNumItems()
@@ -743,11 +786,96 @@ function ns.InboxLine()
     else
         parts[1] = (total == 1 and "%s mail" or "%s mails"):format(White(total))
     end
-    local ticks = TicksOn() and #ns.TickedMails() or 0
-    if ticks > 0 then parts[#parts + 1] = White(ticks) .. " ticked" end
+    -- the ticked count is in the pull-down, not here: the line has no room for it
     local sum = ns.MailGold()
     if sum > 0 then parts[#parts + 1] = "Gold: " .. White(GetMoneyString and GetMoneyString(sum, true) or ns.Coins(sum)) end
+    -- the countdown is on the mail window's round picture; here only when that picture can't be found
+    local left = not ns.refreshPortrait and ns.RefreshLeft(GetTime())
+    if left then parts[#parts + 1] = "Refresh " .. White(Clock(left)) end
     return table.concat(parts, "    ")
+end
+
+-- The countdown on the mail window's round picture in the corner: seconds over a swipe like a spell cooldown
+local function Portrait()
+    if not MailFrame then return nil end
+    if MailFrame.GetPortrait then
+        local ok, p = pcall(MailFrame.GetPortrait, MailFrame)
+        if ok and p then return p end
+    end
+    local box = MailFrame.PortraitContainer
+    local pic = MailFrame.portrait or (type(box) == "table" and box.portrait) or MailFramePortrait
+    return type(pic) == "table" and pic or nil
+end
+
+ns.DIGIT_GAP = 1    -- pixels between the two digits of the countdown
+ns.DIGIT_SIZE = 24  -- font size of the countdown
+
+local function BuildPortrait()
+    local pic = Portrait()
+    if not pic then return end
+    local f = CreateFrame("Frame", nil, MailFrame)
+    f:SetAllPoints(pic)
+    -- the picture and its ring sit on frames above MailFrame, so a level just over MailFrame is hidden behind them
+    f:SetFrameStrata("HIGH")
+    f:SetFrameLevel(20)
+    f:EnableMouse(false)
+    local ok, cd = pcall(CreateFrame, "Cooldown", nil, f, "CooldownFrameTemplate")
+    if ok and cd then
+        cd:SetAllPoints(f)
+        if cd.SetDrawEdge then cd:SetDrawEdge(false) end
+        if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(true) end
+        -- a round shadow for the round picture
+        if cd.SetSwipeTexture then cd:SetSwipeTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask") end
+        if cd.SetSwipeColor then cd:SetSwipeColor(0, 0, 0, 0.7) end
+        if cd.EnableMouse then cd:EnableMouse(false) end
+        f.cooldown = cd
+    end
+    local over = CreateFrame("Frame", nil, f)
+    over:SetAllPoints(f)
+    over:SetFrameLevel(f:GetFrameLevel() + 3)
+    -- one slot per digit: the font's digits are not all as wide, so a centred number would move as it counts
+    local function Digit()
+        local t = ns.Text(over, "CENTER")
+        t:SetJustifyV("MIDDLE")
+        -- the font of the rest of the mail window; the game's number font if it can't be loaded
+        if NumberFontNormalHuge then t:SetFontObject(NumberFontNormalHuge) end
+        t:SetFont("Fonts\\FRIZQT__.TTF", ns.DIGIT_SIZE, "OUTLINE")
+        return t
+    end
+    f.tens, f.ones = Digit(), Digit()
+    ns.refreshPortrait = f
+end
+
+function ns.DrawRefresh()
+    local f = ns.refreshPortrait
+    if not f then return end
+    local start, left = ns.RefreshStart(), ns.RefreshLeft(GetTime())
+    if not left or left <= 0 then
+        f.tens:SetText("") f.ones:SetText("")
+        if f.cooldown and f.from and f.cooldown.Clear then f.cooldown:Clear() end
+        f.from = nil
+        return
+    end
+    local n = math.ceil(left)
+    -- two digits: the tens end at the middle and the ones start there, so each keeps its place.
+    -- No width is set, so a wide digit is never cut short. One digit: in the middle.
+    local gap = ns.DIGIT_GAP / 2
+    f.tens:ClearAllPoints() f.ones:ClearAllPoints()
+    if n >= 10 then
+        f.tens:SetPoint("TOPRIGHT", f, "TOP", -gap, 0) f.tens:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -gap, 0)
+        f.ones:SetPoint("TOPLEFT", f, "TOP", gap, 0) f.ones:SetPoint("BOTTOMLEFT", f, "BOTTOM", gap, 0)
+        f.tens:SetJustifyH("RIGHT") f.ones:SetJustifyH("LEFT")
+        f.tens:SetText(tostring(math.floor(n / 10)))
+    else
+        f.ones:SetPoint("TOP", f, "TOP") f.ones:SetPoint("BOTTOM", f, "BOTTOM")
+        f.ones:SetJustifyH("CENTER")
+        f.tens:SetText("")
+    end
+    f.ones:SetText(tostring(n % 10))
+    if f.cooldown and start ~= f.from then
+        f.cooldown:SetCooldown(start, ns.REFRESH)
+        f.from = start
+    end
 end
 
 local function DrawGold()
@@ -762,6 +890,7 @@ end
 function ns.RedrawInbox()
     DrawBoxes()
     DrawGold()
+    if ns.DrawRefresh then ns.DrawRefresh() end
     if ns.RefreshMailItems then ns.RefreshMailItems() end
 end
 
@@ -769,7 +898,7 @@ local function ShowGold(show)
     if show and not gold then
         gold = CreateFrame("Frame", nil, UIParent)
         ns.inboxGold = gold
-        gold:SetSize(330, 16)
+        gold:SetSize(400, 16)
         gold:SetFrameStrata("HIGH")
         gold:EnableMouse(false)
         gold.text = ns.Text(gold, "CENTER")
@@ -778,12 +907,26 @@ local function ShowGold(show)
         gold:RegisterEvent("MAIL_INBOX_UPDATE")
         -- after the game's own frame has had the same event
         gold:SetScript("OnEvent", function()
+            ns.InboxUpdated(GetTime())
             C_Timer.After(0, function()
                 Prune()
                 ns.RedrawInbox()
             end)
         end)
+        -- the countdown, once a second
+        local wait = 0
+        gold:SetScript("OnUpdate", function(_, elapsed)
+            wait = wait - (elapsed or 0)
+            if wait > 0 then return end
+            wait = 1
+            ns.RefreshTick(GetTime())
+            DrawGold()
+            if ns.DrawRefresh then ns.DrawRefresh() end
+        end)
     end
+    if show and not ns.refreshPortrait then BuildPortrait() end
+    if ns.refreshPortrait then ns.refreshPortrait:SetShown(show) end
+    if not show then ns.InboxForget() end
     if gold then gold:SetShown(show) end
     DrawGold()
 end
