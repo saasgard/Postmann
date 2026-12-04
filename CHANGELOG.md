@@ -1,3 +1,9 @@
+# Postmann 1.4.0
+
+- The round picture in the corner of the mail window counts down to the next time the game checks for new mail, with a shadow like a spell on cooldown. That is every 15 seconds. At zero Postmann asks for the mail, so new mail shows up without closing the mailbox.
+- The line above the mails no longer shows how many are ticked, to make room. The arrow beside Open All still shows it.
+- Postmann now also runs on Retail. Names are kept with their realm, and your own realm is left out where names are shown. The list only shows people on your realm and the realms connected to it, since mail can't reach the others. Your own characters show up again after you log in on each of them once.
+
 # Postmann 1.3.0
 
 - A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself is left alone. It can be turned off in Settings.

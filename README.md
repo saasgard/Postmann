@@ -1,6 +1,6 @@
 # Postmann
 
-Mail helper for World of Warcraft Forever.
+Mail helper for World of Warcraft Forever and Retail.
 
 On the Send Mail tab you get a list beside the mail window with your favorites, your own characters and the last 15 people you sent to. Click a name to fill it in, click the star to make it a favorite, right-click to take it off the list.
 
@@ -25,6 +25,8 @@ Click the number beside a queued item to send only some of it. The last part is 
 `/pm` or the Settings button opens the settings. There you can change the clicks, turn off the warning, see the never-mail list, choose the groups for each name away from a mailbox, and switch between the game's own style and a flat modern one.
 
 On the Inbox tab the small arrow beside Open All opens a menu with All Sold, All Bought, All Cancelled, All Expired and All Other, with the number of mails of each kind. COD and GM mail is left for you to open. Above the mails you see how many there are and how much gold is in them. When the inbox is full it also says how many are shown and how many are still waiting on the server. Click the arrow again to stop.
+
+The round picture in the corner of the mail window counts down to the next time the game checks for new mail, every 15 seconds. At zero Postmann asks for it, so you don't have to close and open the mailbox.
 
 Each mail in the inbox has a box to tick. The same arrow then opens the ticked mail, returns it to the sender, or unticks it all. Shift-click a box to tick or untick the whole page. Only mail from players can be returned, not mail from the auction house. COD and GM mail is never opened. You can turn the boxes off in the settings.
 
