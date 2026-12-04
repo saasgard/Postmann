@@ -10,7 +10,7 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Lua 5.1 (same version as WoW)
         uses: leafo/gh-actions-lua@v10
         with:
