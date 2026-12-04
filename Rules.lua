@@ -79,7 +79,8 @@ local function GuildNames()
         for i = 1, GetNumGuildMembers() or 0 do
             local name, _, _, _, _, _, _, _, _, _, class = GetGuildRosterInfo(i)
             if not ns.IsSecret(name) and type(name) == "string" then
-                local key = ns.Key(name:match("^([^%-]+)"))
+                -- the roster writes Name-Realm. Retail keeps the realm, Forever names have none.
+                local key = ns.Key(ns.Realms() and ns.Name(name) or name:match("^([^%-]+)"))
                 if ns.IsSecret(class) or type(class) ~= "string" or class == "" then class = nil end
                 if key then guild[key] = class or true end
             end

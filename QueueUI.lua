@@ -294,7 +294,7 @@ function Refresh()
         r:SetShown(row ~= nil)
         r.icon:Hide()
         if row then
-            r.text:SetText(row.header or row.name)
+            r.text:SetText(row.header or ns.Short(row.name))
             r.ShowHover(not row.header)
             r.ShowChosen(row.name ~= nil and ns.Same(row.name, chosen))
             -- green: stacks in the bags; 0 when something is queued but not here

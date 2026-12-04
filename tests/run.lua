@@ -228,6 +228,15 @@ local function send(lag)
 end
 local function fresh(db)
     ME, ME2, COMBAT, CURSOR = "Brave", "Miller", false, false
+    -- RETAIL: names have a realm, like on the Retail client
+    WOW_PROJECT_MAINLINE, WOW_PROJECT_ID, GetRealmName, GetNormalizedRealmName = nil, nil, nil, nil
+    GetAutoCompleteRealms = nil
+    if RETAIL then
+        ME, ME2 = "Bob", nil
+        WOW_PROJECT_MAINLINE, WOW_PROJECT_ID = 1, 1
+        GetRealmName = function() return "Argent Dawn" end
+        GetNormalizedRealmName = function() return "ArgentDawn" end
+    end
     BTN, CTRL, ALT, SHIFT, conjured = nil, false, false, false, nil
     clock, timers, out, bags, mail, used = 0, {}, {}, { [0] = {}, [1] = {} }, {}, {}
     asked, HELD = {}, nil
@@ -279,6 +288,7 @@ local function eq(a, b, what)
     if a ~= b then error((what or "") .. " expected " .. tostring(b) .. " got " .. tostring(a), 2) end
 end
 local function test(name, f)
+    RETAIL = nil
     fresh()
     local ok, e = pcall(f)
     if ok then passed = passed + 1 return end
@@ -2091,6 +2101,87 @@ test("favorites", function()
     ns.ToggleFavorite("friend one")
     eq(#ns.db.favorites, 0)
     eq(ns.db.recent[1], "Friend One")
+end)
+-- Retail: names with realms
+local function retail(db) RETAIL = true fresh(db) end
+test("retail: full names, short to show", function()
+    retail()
+    eq(ns.Realms(), true)
+    eq(ns.me, "Bob-ArgentDawn")
+    eq(ns.Name("Alice"), "Alice-ArgentDawn")
+    eq(ns.Name(" Carl - Twisting Nether "), "Carl-TwistingNether")
+    eq(ns.Name("-Realm"), nil)
+    eq(ns.Short("Alice-ArgentDawn"), "Alice")
+    eq(ns.Short("alice-argentdawn"), "alice")
+    eq(ns.Short("Carl-TwistingNether"), "Carl-TwistingNether")
+    eq(ns.Same(ns.Name("alice"), "Alice-ArgentDawn"), true)
+end)
+test("forever: names stay as written", function()
+    eq(ns.Realms(), false)
+    -- even if the project IDs said Retail, a second name or Forever's own ID means Forever
+    WOW_PROJECT_MAINLINE, WOW_PROJECT_ID = 1, 1
+    eq(ns.Realms(), false, "two-part name")
+    ME2, WOW_PROJECT_CAMELOT = nil, 1
+    eq(ns.Realms(), false, "Forever's ID")
+    WOW_PROJECT_MAINLINE, WOW_PROJECT_ID, WOW_PROJECT_CAMELOT, ME2 = nil, nil, nil, "Miller"
+    eq(ns.Name("Perry Porter-Some Realm"), "Perry Porter-Some Realm")
+    eq(ns.Short("Perry Porter"), "Perry Porter")
+end)
+test("retail: sending keeps the realm", function()
+    retail()
+    GetAutoCompleteRealms = function() return { "ArgentDawn", "TwistingNether" } end
+    open() write("Alice") send() advance(1)
+    eq(ns.db.recent[1], "Alice-ArgentDawn")
+    eq(to(), "Alice", "your own realm is left out of the To field")
+    eq(ns.LastRecipient(), "Alice-ArgentDawn")
+    write("Carl-Twisting Nether") send() advance(1)
+    eq(ns.db.recent[1], "Carl-TwistingNether")
+    eq(to(), "Carl-TwistingNether")
+    write("alice-argentdawn") send() advance(1)
+    eq(#ns.db.recent, 2, "the same person once")
+    eq(ns.db.recent[1], "Alice-ArgentDawn")
+    eq(ns.rowFrames[2].text:GetText(), "Alice")
+    eq(ns.rowFrames[3].text:GetText(), "Carl-TwistingNether")
+    GetAutoCompleteRealms = nil
+end)
+test("retail: old characters are not given a guessed realm", function()
+    retail({ chars = { Allakiirr = { class = "MAGE" }, ["Drakseru-ArgentDawn"] = { class = "ROGUE" } },
+             recent = { "Alice-SomeRealm" } })
+    eq(ns.db.chars.Allakiirr, nil)
+    eq(ns.db.chars["Drakseru-ArgentDawn"], nil, "maybe guessed by a test build, so cleared too")
+    eq(ns.db.chars["Bob-ArgentDawn"].class, "DRUID", "you, with your realm")
+    eq(ns.db.recent[1], "Alice-SomeRealm", "other lists are kept")
+    -- once only: the next login keeps what was learned
+    local db = ns.db
+    db.chars["Carl-TwistingNether"] = { class = "MAGE" }
+    retail(db)
+    eq(ns.db.chars["Carl-TwistingNether"].class, "MAGE")
+end)
+test("retail: only realms you can mail are listed", function()
+    retail({ realmNames = 2, chars = { ["Ann-ArgentDawn"] = {}, ["Cid-TwistingNether"] = {}, ["Dee-Un'Goro"] = {} } })
+    GetAutoCompleteRealms = function() return { "ArgentDawn", "Un'Goro" } end
+    eq(ns.Mailable("Ann-ArgentDawn"), true)
+    eq(ns.Mailable("Dee-Un'Goro"), true, "connected")
+    eq(ns.Mailable("Cid-TwistingNether"), false)
+    local names = {}
+    for _, r in ipairs(ns.Rows()) do if r.name then names[#names + 1] = r.name end end
+    eq(table.concat(names, ","), "Ann-ArgentDawn,Dee-Un'Goro")
+    eq(ns.db.chars["Cid-TwistingNether"] ~= nil, true, "hidden, not forgotten")
+    GetAutoCompleteRealms = function() return {} end
+    eq(ns.Mailable("Dee-Un'Goro"), false, "no connected realms: only your own")
+    GetAutoCompleteRealms = nil
+end)
+test("forever: every name is listed", function()
+    eq(ns.Mailable("Perry Porter"), true)
+    eq(ns.Mailable("Perry Porter-Some Realm"), true)
+end)
+test("retail: guild names keep their realm", function()
+    retail()
+    GUILDMATE, GUILDCLASS = "Guild Mate-Some Realm", "PRIEST"
+    eq(ns.ClassOf("GuildMate-SomeRealm"), "PRIEST")
+    eq(ns.IsNewName("GuildMate-SomeRealm"), false)
+    eq(ns.IsNewName("GuildMate-OtherRealm"), true, "same name on another realm is someone else")
+    GUILDMATE, GUILDCLASS = nil, nil
 end)
 test("recent limit and order", function()
     for i = 1, 20 do ns.AddRecent("N " .. i) end

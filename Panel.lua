@@ -732,7 +732,7 @@ local function RefreshList()
         f:SetShown(row ~= nil)
         if row then
             local isName = row.name ~= nil
-            f.text:SetText(row.header or row.name or row.text)
+            f.text:SetText(row.header or ns.Short(row.name) or row.text)
             f.DrawGroup(row)
             -- green: stacks in the bags for this group, or waiting for this name
             local n = row.count or (isName and ns.NameStacks(row.name, found)) or 0

@@ -29,7 +29,8 @@ end
 function ns.IsSecret(v) return issecretvalue ~= nil and issecretvalue(v) and true or false end
 
 ---------------------------------------------------------------------------
--- Names. Characters have two names with a space ("Brave Miller"): never split them.
+-- Names. On Forever characters have two names with a space ("Brave Miller"): never split them.
+-- On Retail a name is Name-Realm; see ns.Name and ns.Short below.
 ---------------------------------------------------------------------------
 -- Text without spaces around it and with single spaces inside; nil when empty or unreadable
 function ns.Clean(name)
@@ -50,11 +51,82 @@ function ns.Same(a, b)
     return x ~= nil and x == ns.Key(b)
 end
 
+-- Retail names belong to a realm, Forever names don't. Told apart the way TradeSkillMaster does it.
+-- Forever wins every doubt: its own project ID, or a second name on your character, means no realms.
+function ns.Realms()
+    if WOW_PROJECT_CAMELOT ~= nil and WOW_PROJECT_ID == WOW_PROJECT_CAMELOT then return false end
+    if UnitName then
+        local _, second = UnitName("player")
+        if not ns.IsSecret(second) and type(second) == "string" and second ~= "" then return false end
+    end
+    return WOW_PROJECT_ID ~= nil and WOW_PROJECT_MAINLINE ~= nil and WOW_PROJECT_ID == WOW_PROJECT_MAINLINE
+end
+
+-- Your realm as it is written in a full name: no spaces or dashes ("Argent Dawn" is "ArgentDawn")
+function ns.MyRealm()
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if ns.IsSecret(realm) or type(realm) ~= "string" or realm == "" then
+        realm = GetRealmName and GetRealmName()
+    end
+    if ns.IsSecret(realm) or type(realm) ~= "string" then return nil end
+    realm = realm:gsub("[%s%-]", "")
+    return realm ~= "" and realm or nil
+end
+
+-- A name as Postmann keeps it. On Retail always Name-Realm, with your realm when none is written.
+-- On Forever the name as written, with its two parts.
+function ns.Name(name)
+    name = ns.Clean(name)
+    if not name or not ns.Realms() then return name end
+    local base, realm = name:match("^([^%-]*)%-(.*)$")
+    base = (base or name):gsub("%s", "")
+    realm = realm and realm:gsub("[%s%-]", "") or ""
+    if base == "" then return nil end
+    if realm == "" then realm = ns.MyRealm() end
+    return realm and (base .. "-" .. realm) or base
+end
+
+-- A name to show or to write in the To field: without the realm when it is yours
+function ns.Short(name)
+    if not name or not ns.Realms() then return name end
+    local base, realm = name:match("^([^%-]*)%-(.*)$")
+    if base and base ~= "" and ns.Key(realm) == ns.Key(ns.MyRealm()) then return base end
+    return name
+end
+
+-- Whether mail can reach this name: on Retail only your own realm and the realms connected to it.
+-- GetAutoCompleteRealms lists the connected ones (yours too), and is empty when there are none.
+function ns.Mailable(name)
+    if not name or not ns.Realms() then return true end
+    local realm = name:match("%-(.+)$")
+    local mine = ns.MyRealm()
+    if not realm or not mine then return true end
+    local key = ns.Key(realm)
+    if key == ns.Key(mine) then return true end
+    local list = GetAutoCompleteRealms and GetAutoCompleteRealms()
+        or C_AutoComplete and C_AutoComplete.GetAutoCompleteRealms and C_AutoComplete.GetAutoCompleteRealms()
+    for _, r in ipairs(type(list) == "table" and list or {}) do
+        if not ns.IsSecret(r) and type(r) == "string" and ns.Key((r:gsub("[%s%-]", ""))) == key then return true end
+    end
+    return false
+end
+
 function ns.PlayerName()
     local first, second = UnitName("player")
     if ns.IsSecret(first) or ns.IsSecret(second) then return nil end
+    if ns.Realms() then return ns.Name(first) end
     if first and second and second ~= "" then first = first .. " " .. second end
     return ns.Clean(first)
+end
+
+-- Names saved on Retail before realms were kept. Their realm is unknown, so it is not guessed:
+-- the character list is cleared once, and each character adds itself with its realm at login.
+-- (1.4.0 test builds gave them all the realm of the character you logged in on, which was wrong.)
+local REALM_NAMES = 2
+local function AddRealms(db)
+    if not ns.Realms() or not ns.MyRealm() or db.realmNames == REALM_NAMES then return end
+    db.realmNames = REALM_NAMES
+    db.chars = {}
 end
 
 ---------------------------------------------------------------------------
@@ -109,6 +181,7 @@ function ns.NextClick(action)
 end
 
 function ns.Login()
+    AddRealms(ns.db)
     ns.me = ns.PlayerName()
     if not ns.me then return end
     local _, class = UnitClass("player")
@@ -137,7 +210,7 @@ function ns.Known(name)
         local i = Find(list, name)
         if i then return list[i] end
     end
-    return ns.Clean(name)
+    return ns.Name(name)
 end
 
 function ns.AddRecent(name)
@@ -186,7 +259,8 @@ function ns.Rows()
         local headed
         for _, name in ipairs(names) do
             local key = ns.Key(name)
-            if key and not seen[key] then
+            -- names on realms you can't mail from here are hidden, not forgotten
+            if key and not seen[key] and ns.Mailable(name) then
                 seen[key] = true
                 if not headed then
                     headed = true
@@ -214,12 +288,12 @@ end
 function ns.OnSendTab() return SendMailFrame ~= nil and SendMailFrame:IsVisible() and true or false end
 
 function ns.Recipient()
-    return SendMailNameEditBox and ns.Clean(SendMailNameEditBox:GetText()) or nil
+    return SendMailNameEditBox and ns.Name(SendMailNameEditBox:GetText()) or nil
 end
 
 function ns.SetRecipient(name)
     if not (ns.OnSendTab() and SendMailNameEditBox) then return end
-    SendMailNameEditBox:SetText(name)
+    SendMailNameEditBox:SetText(ns.Short(name))
     -- so your next key press moves your character instead of changing the name
     SendMailNameEditBox:ClearFocus()
 end
@@ -234,7 +308,7 @@ function ns.LastRecipient()
 end
 
 function ns.OnSendMail(target)
-    ns.sending = ns.Clean(target)
+    ns.sending = ns.Name(target)
     ns.sendingReply = SendMailFrame ~= nil and SendMailFrame.sendMode == "reply"
     ns.QueueSending(ns.sending)
 end
