@@ -1,3 +1,7 @@
+# Postmann 1.4.1
+
+- Loads on the Midnight 12.2.0 PTR.
+
 # Postmann 1.4.0
 
 - The round picture in the corner of the mail window counts down to the next time the game checks for new mail, with a shadow like a spell on cooldown. That is every 15 seconds. At zero Postmann asks for the mail, so new mail shows up without closing the mailbox.

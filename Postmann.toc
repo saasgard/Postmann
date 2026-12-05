@@ -1,9 +1,9 @@
-## Interface: 16001, 120107
+## Interface: 16001, 120107, 120200
 ## Title: Postmann
 ## Notes: Keeps the recipient, adds all of an item with one click, and mails your own groups of items to your alts.
 ## Author: Skeide
 ## IconTexture: Interface\AddOns\Postmann\Media\Icon
-## Version: 1.4.0
+## Version: 1.4.1
 ## X-Curse-Project-ID: 1841220
 ## SavedVariables: PostmannDB
 
