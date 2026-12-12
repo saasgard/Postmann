@@ -1,3 +1,10 @@
+# Not released yet
+
+- Postmann warns about mail with items or gold that is about to run out. When you log in, chat names how many mails run out within 3 days on that character and on your others, and when the first one does. In the list, those characters get the time left in red after their name, with the details in the tooltip.
+- The game only shows how long mail has left while the mailbox is open, so each character's mail is known from the last time you opened its mailbox. If you have more than 50 mails, the oldest aren't shown, and the warning says so.
+- The number of days (1, 3 or 7) or off is under Inbox in Settings.
+- /pm mailtest warns as if all mail ran out within 31 days, to see the warnings with your mail as it is. /pm mailtest again or /reload ends it.
+
 # Postmann 1.4.1
 
 - Loads on the Midnight 12.2.0 PTR.

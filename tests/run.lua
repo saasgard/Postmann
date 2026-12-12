@@ -262,7 +262,7 @@ local function fresh(db)
     HandleModifiedItemClick = function() end
     PostmannDB = db
     ns = {}
-    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Subject", "Panel", "Inbox", "GroupsUI", "SettingsUI", "QueueUI", "InboxItemsUI" }) do
+    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Subject", "Panel", "Inbox", "Expiry", "GroupsUI", "SettingsUI", "QueueUI", "InboxItemsUI" }) do
         assert(loadfile(DIR .. "/" .. f .. ".lua"))("Postmann", ns)
     end
     fire("ADDON_LOADED", "Postmann")
@@ -2435,6 +2435,126 @@ test("secret headers are left alone", function()
     local n = ns.CountMail()
     issecretvalue = nil
     eq(next(n), nil)
+end)
+
+---------------------------------------------------------------------------
+-- Mail running out
+---------------------------------------------------------------------------
+local DAY = 86400
+local function mailUpdate()
+    local g = ns.inboxGold
+    g._s.OnEvent(g, "MAIL_INBOX_UPDATE")
+    advance(0.1)
+end
+test("expiry: the inbox is noted with the mail that has items or gold", function()
+    inbox = {
+        { subject = "gold", money = 100, days = 2.5 },
+        { subject = "items", items = { 1 }, days = 0.5 },
+        { subject = "letter", days = 1 },
+        { subject = "later", items = { 2 }, days = 29 },
+    }
+    LATER = 3
+    openInbox() mailUpdate()
+    local note = ns.db.mail["Brave Miller"]
+    eq(#note.ends, 3, "the letter has nothing to lose")
+    eq(math.floor(note.ends[1] / 3600), 12, "soonest first")
+    eq(note.hidden, 3)
+    -- emptied, while still open
+    inbox, LATER = {}, 0
+    mailUpdate()
+    eq(#ns.db.mail["Brave Miller"].ends, 0)
+    -- closed: what comes after is not noted
+    inbox = { { subject = "x", money = 1, days = 1 } }
+    openInbox() InboxFrame:Hide()
+    ns.inboxGold._s.OnEvent(ns.inboxGold, "MAIL_INBOX_UPDATE") advance(0.1)
+    eq(#ns.db.mail["Brave Miller"].ends, 0)
+end)
+test("expiry: counted within the days chosen, not after and not gone", function()
+    ns.db.mail["Bear Minimum"] = { at = 0, ends = { -5, 2 * 3600, 2 * DAY, 5 * DAY }, hidden = 0 }
+    local n, first = ns.MailSoon("bear minimum", 0)
+    eq(n, 2) eq(first, 2 * 3600)
+    ns.db.expireDays = 7
+    eq((ns.MailSoon("Bear Minimum", 0)), 3)
+    ns.db.expireDays = 0
+    eq(ns.MailSoon("Bear Minimum", 0), nil, "off")
+    eq(ns.MailSoon("Nobody", 0), nil)
+end)
+test("expiry: time left in words", function()
+    eq(ns.TimeLeft(3 * DAY + 5), "3 days") eq(ns.TimeLeft(DAY), "1 day")
+    eq(ns.TimeLeft(5 * 3600 - 10), "5 hours") eq(ns.TimeLeft(60), "1 hour")
+    eq(ns.ShortLeft(2 * DAY + 100), "2d") eq(ns.ShortLeft(90 * 60), "2h")
+end)
+test("expiry: the reminder at login", function()
+    fresh({ chars = { ["Bear Minimum"] = { class = "MAGE" }, ["Perry Porter"] = { class = "ROGUE" }, ["Ann Other"] = {} },
+            mail = { ["Brave Miller"] = { at = 0, ends = { 20 * 3600, 2 * DAY + 60 }, hidden = 4 },
+                     ["Bear Minimum"] = { at = 0, ends = { DAY + 60 } },
+                     ["Perry Porter"] = { at = 0, ends = { 10 * DAY } },
+                     ["Gone Away"] = { at = 0, ends = { 3600 } } } })
+    eq(said("run out"), false, "not at once")
+    advance(10)
+    eq(said("2 mails with items or gold run out within 3 days, the first in 20 hours."), true)
+    eq(said("4 mails more were not shown in the mailbox and can run out sooner."), true)
+    eq(said("Mail running out on Bear Minimum (1 mail, first in 1 day)."), true)
+    eq(said("Perry"), false, "not within 3 days")
+    eq(said("Gone Away"), false, "only characters still in the list")
+end)
+test("expiry: no reminder when off or nothing runs out", function()
+    fresh({ expireDays = 0, mail = { ["Brave Miller"] = { at = 0, ends = { 3600 } } } })
+    advance(10)
+    eq(#out, 0)
+    fresh({ mail = { ["Brave Miller"] = { at = 0, ends = { 20 * DAY } } } })
+    advance(10)
+    eq(#out, 0)
+end)
+test("expiry: marked in the list and its tooltip", function()
+    fresh({ chars = { ["Bear Minimum"] = { class = "MAGE" }, ["Perry Porter"] = {} },
+            mail = { ["Bear Minimum"] = { at = 0, ends = { 30 * 3600 } } } })
+    advance(2 * DAY) -- seen two days ago, runs out in 6 hours... after the clock moves on
+    open()
+    local bear, perry = ns.rowFrames[2], ns.rowFrames[3]
+    eq(bear.text:GetText(), "Bear Minimum")
+    ns.db.mail["Bear Minimum"].ends = { clock + 6 * 3600 }
+    ns.RefreshPanel()
+    eq(bear.text:GetText(), "Bear Minimum  |cffff5a4d6h|r")
+    eq(perry.text:GetText(), "Perry Porter")
+    local lines = {}
+    GameTooltip.AddLine = function(_, l) lines[#lines + 1] = l end
+    bear._s.OnEnter(bear)
+    GameTooltip.AddLine = nil
+    local all = table.concat(lines, "|")
+    eq(all:find("1 mail with items or gold runs out within 3 days, the first in 6 hours.", 1, true) ~= nil, true, all)
+    eq(all:find("Last seen 2 days ago.", 1, true) ~= nil, true, all)
+    -- taking the name off the list forgets the note
+    bear._s.OnClick(bear, "RightButton")
+    eq(ns.db.mail["Bear Minimum"], nil)
+end)
+test("expiry: the setting goes round", function()
+    SlashCmdList.POSTMANN("")
+    local w = ns.settingsWindow
+    eq(w.expire.text:GetText(), "Warn about mail: 3 days before")
+    w.expire._s.OnClick()
+    eq(ns.db.expireDays, 7) eq(w.expire.text:GetText(), "Warn about mail: 7 days before")
+    w.expire._s.OnClick()
+    eq(w.expire.text:GetText(), "Warn about mail: off")
+    w.expire._s.OnClick()
+    eq(w.expire.text:GetText(), "Warn about mail: 1 day before")
+end)
+
+test("expiry: /pm mailtest warns about mail with plenty of time left", function()
+    fresh({ chars = { ["Bear Minimum"] = {} }, mail = { ["Bear Minimum"] = { at = 0, ends = { 28 * DAY } } } })
+    advance(10)
+    eq(#out, 0, "nothing within 3 days")
+    SlashCmdList.POSTMANN("mailtest")
+    eq(said("Mail running out on Bear Minimum (1 mail, first in 27 days)."), true)
+    open()
+    eq(ns.rowFrames[2].text:GetText(), "Bear Minimum  |cffff5a4d27d|r")
+    eq(ns.db.expireDays, 3, "the setting is kept")
+    SlashCmdList.POSTMANN("mailtest")
+    eq(ns.rowFrames[2].text:GetText(), "Bear Minimum")
+    out = {}
+    fresh({})
+    SlashCmdList.POSTMANN("mailtest")
+    eq(said("no mail with items or gold is noted yet"), true)
 end)
 
 io.write(passed .. " passed, " .. failed .. " failed\n")

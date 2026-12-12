@@ -910,6 +910,8 @@ local function ShowGold(show)
             ns.InboxUpdated(GetTime())
             C_Timer.After(0, function()
                 Prune()
+                -- only while it is open: what the game holds once it is closed is not known
+                if Visible() then ns.SaveMailNote() end
                 ns.RedrawInbox()
             end)
         end)

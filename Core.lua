@@ -13,7 +13,7 @@ ns.CLICKS = {
     { key = "ctrlalt", label = "Ctrl + Alt + right-click", ctrl = true, alt = true },
 }
 
-local DEFAULTS = { keep = true, warn = true, inboxTicks = true, goldSubject = true, skin = "game", clickItem = "alt", clickKind = "ctrl" }
+local DEFAULTS = { keep = true, warn = true, inboxTicks = true, goldSubject = true, expireDays = 3, skin = "game", clickItem = "alt", clickKind = "ctrl" }
 
 function ns.Print(msg) print("|cffffd100Postmann:|r " .. msg) end
 
@@ -139,7 +139,7 @@ function ns.Load()
         if db[k] == nil then db[k] = v end
     end
     db.click = nil   -- one click for everything, up to 0.2
-    for _, k in ipairs({ "favorites", "chars", "recent", "last", "known", "never", "groups", "active", "queue", "classes", "amounts" }) do
+    for _, k in ipairs({ "favorites", "chars", "recent", "last", "known", "never", "groups", "active", "queue", "classes", "amounts", "mail" }) do
         if type(db[k]) ~= "table" then db[k] = {} end
     end
     ns.db = db
@@ -188,6 +188,7 @@ function ns.Login()
     local faction = UnitFactionGroup("player")
     ns.faction = faction
     ns.db.chars[ns.me] = { class = class, faction = faction }
+    ns.RemindLater()
 end
 
 ---------------------------------------------------------------------------
@@ -245,6 +246,7 @@ function ns.Remove(kind, name)
                 break
             end
         end
+        ns.ForgetMailNote(name)
     end
     local list = kind == "favorite" and ns.db.favorites or kind == "recent" and ns.db.recent
     local i = list and Find(list, name)
@@ -400,6 +402,8 @@ SlashCmdList.POSTMANN = function(msg)
         ns.ToggleGroups()
     elseif ns.Key(msg) == "queue" then
         ns.ToggleQueue()
+    elseif ns.Key(msg) == "mailtest" then
+        ns.MailTest()
     elseif ns.Clean(msg) and ns.Key(msg) ~= "settings" then
         ns.Print("/pm opens the settings, /pm groups opens your groups, /pm queue opens the queue, /pm reset moves the list back beside the mail window.")
     else

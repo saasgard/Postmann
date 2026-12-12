@@ -59,7 +59,7 @@ local function BuildSettings(f)
         b.key = c.key
         win.skins[i] = b
     end
-    y = y - 8
+    y = y - 4
 
     Section("Right-click in your bags to add")
     win.clicks = {}
@@ -73,7 +73,7 @@ local function BuildSettings(f)
         ns.Tip(b, c[2], "The key to hold while you right-click an item in your bags. Click here to choose another one.")
         win.clicks[c[1]] = b
     end
-    y = y - 8
+    y = y - 4
 
     Section("Sending")
     win.keep = Toggle("keep", "Keep the recipient", "The name stays after you send, and comes back the next time you open Send Mail.")
@@ -83,7 +83,7 @@ local function BuildSettings(f)
     win.goldSubject = Toggle("goldSubject", "Gold as the subject",
         "A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself stays.",
         function() ns.FillSubject() end)
-    y = y - 8
+    y = y - 4
 
     Section("Inbox")
     win.ticks = Toggle("inboxTicks", "Tick boxes on the mail",
@@ -92,7 +92,14 @@ local function BuildSettings(f)
             if not ns.db.inboxTicks then ns.UntickAll() end
             ns.RedrawInbox()
         end)
-    y = y - 10
+    win.expire = Place(ns.Button(f, "", function()
+        ns.NextExpireDays()
+        Refresh()
+        ns.RefreshPanel()
+    end), 25)
+    ns.Tip(win.expire, "Warn about mail running out",
+        "Mail with items or gold that runs out within this many days is named in chat when you log in, and marked in red beside your characters in the list. Each character's mail is known from the last time it opened the mailbox. Click to choose another number.")
+    y = y - 6
 
     win.groups = Place(ns.Button(f, "Edit groups", function() ns.ToggleGroups() end), 25)
     win.queue = Place(ns.Button(f, "Open the queue", function() ns.ToggleQueue() end), 25)
@@ -196,6 +203,9 @@ function Refresh()
     win.warn.Check(ns.db.warn)
     win.goldSubject.Check(ns.db.goldSubject)
     win.ticks.Check(ns.db.inboxTicks)
+    local days = ns.db.expireDays or 0
+    win.expire.text:SetText(days <= 0 and "Warn about mail: off"
+        or ("Warn about mail: %s before"):format(ns.TimeLeft(days * 86400)))
     local never = ns.NeverRows()
     win.tabs.never.text:SetText(("Never mail (%d)"):format(#never))
     local list, help

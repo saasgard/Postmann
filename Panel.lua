@@ -411,6 +411,9 @@ local function MakeRow(parent, i)
         if waiting > 0 then
             GameTooltip:AddLine(("%d %s in your bags for this name."):format(waiting, waiting == 1 and "stack" or "stacks"), 0.4, 0.9, 0.4, true)
         end
+        for _, line in ipairs(row.name and ns.MailSoonLines(row.name) or {}) do
+            GameTooltip:AddLine(line, 1, 0.35, 0.3, true)
+        end
         GameTooltip:AddLine(row.name and "Click to send to this character. Right-click to take the name off the list."
             or (row.subs and "Click to turn this group and its subgroups on or off." or "Click to turn this group on or off."), nil, nil, nil, true)
         GameTooltip:Show()
@@ -721,6 +724,13 @@ local function PageRows(to, found)
     return rows, #rows == 0 and "No names yet. Write a name in the To field and press Add favorite, or send a mail." or nil
 end
 
+-- Red time left after a name with mail that runs out soon
+local function SoonMark(name)
+    local n, first = ns.MailSoon(name)
+    if not n then return "" end
+    return "  |cffff5a4d" .. ns.ShortLeft(first - (time and time() or GetTime())) .. "|r"
+end
+
 local function RefreshList()
     local to = ns.Recipient()
     local found = ns.BagItems()
@@ -732,7 +742,7 @@ local function RefreshList()
         f:SetShown(row ~= nil)
         if row then
             local isName = row.name ~= nil
-            f.text:SetText(row.header or ns.Short(row.name) or row.text)
+            f.text:SetText(row.header or (row.name and ns.Short(row.name) .. SoonMark(row.name)) or row.text)
             f.DrawGroup(row)
             -- green: stacks in the bags for this group, or waiting for this name
             local n = row.count or (isName and ns.NameStacks(row.name, found)) or 0
