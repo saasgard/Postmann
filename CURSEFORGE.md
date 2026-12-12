@@ -42,6 +42,10 @@ Tick the mails you want, and the same arrow opens them or sends them back. Shift
 
 The tab on the side of the inbox opens a list of every item in your mail, added up, so you don't have to look through mail after mail. Click the items you want, type how many if you don't want all of it, and press Take. Shift-click takes one at once. Mail gives whole stacks, so Postmann picks the stacks that come closest to your number. There is a search box, and Take gold takes only the gold.
 
+## Mail running out
+
+Mail is kept for 30 days. When you log in, Postmann tells you in chat if mail with items or gold runs out within 3 days, on the character you are on and on your others. Those characters also get the time left in red after their name in the list. The game only shows how long mail has left while the mailbox is open, so Postmann goes by the last time you opened the mailbox on each character. You can choose 1, 3 or 7 days, or turn it off, in Settings.
+
 ## Good to know
 
 - The first time you send to a name you haven't mailed before, you have to press Send twice. It catches typos, and you can turn it off in Settings.
@@ -59,6 +63,7 @@ The tab on the side of the inbox opens a list of every item in your mail, added 
 - `/pm groups` opens the groups window
 - `/pm queue` opens the queue
 - `/pm reset` moves the list back beside the mail window
+- `/pm mailtest` warns as if all your mail ran out within 31 days, to try the warning out
 
 ## Feedback
 

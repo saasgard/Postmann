@@ -32,6 +32,8 @@ Each mail in the inbox has a box to tick. The same arrow then opens the ticked m
 
 The tab with the letter on the side of the inbox opens a list of every item in your mail. Click items to choose them, click the number to choose how many, and press Take. Shift-click takes an item at once. Mail gives whole stacks, so Postmann takes the stacks that come closest to the number. The search box finds an item in a long list, and Take gold takes the gold and leaves the items. COD and GM mail is left out.
 
+When you log in, chat tells you if mail with items or gold runs out within 3 days, on this character and on your others, and those characters get the time left in red in the list. The game only shows how long mail has left while the mailbox is open, so Postmann goes by the last time each character opened it. Choose 1, 3 or 7 days or turn it off in the settings. `/pm mailtest` warns as if all mail ran out within 31 days, until you write it again or reload.
+
 A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself stays. You can turn this off in the settings.
 
 People in your guild get their class color in the list.
