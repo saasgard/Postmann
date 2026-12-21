@@ -1,4 +1,4 @@
-# Not released yet
+# Postmann 1.5.1
 
 - When you take items from the inbox list, the number in chat is now what your bags gained. Before, a stack could be counted twice, so it could say 53 when you got 40. The mail and gold totals from All Sold, Open ticked, Take gold and the others are checked the same way.
 
