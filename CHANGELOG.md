@@ -1,3 +1,7 @@
+# Not released yet
+
+- When you take items from the inbox list, the number in chat is now what your bags gained. Before, a stack could be counted twice, so it could say 53 when you got 40. The mail and gold totals from All Sold, Open ticked, Take gold and the others are checked the same way.
+
 # Postmann 1.5.0
 
 - Postmann warns about mail with items or gold that is about to run out. When you log in, chat names how many mails run out within 3 days on that character and on your others, and when the first one does. In the list, those characters get the time left in red after their name, with the details in the tooltip.

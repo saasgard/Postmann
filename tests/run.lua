@@ -80,6 +80,7 @@ C_Item = {
     GetItemSubClassInfo = function(c, s)
         return ({ ["7:5"] = "Cloth", ["7:6"] = "Leather", ["4:2"] = "Leather" })[c .. ":" .. s]
     end,
+    GetItemCount = function(id) return HAVE[id] or 0 end,
     GetItemNameByID = function(id) return ({ [7] = "Linen", [8] = "Hide" })[id] end,
     RequestLoadItemDataByID = function(id) asked[#asked + 1] = id end,
     GetItemClassInfo = function(c) return c == 4 and "Armor" or "Trade Goods" end,
@@ -119,7 +120,7 @@ local function server(i, f)
     taken = taken + 1
     local m = inbox[i]
     if SILENT then return end
-    PENDING = true
+    PENDING = not QUIET
     C_Timer.After(0.2, function()
         PENDING = false
         f(m)
@@ -130,7 +131,14 @@ local function server(i, f)
         end
     end)
 end
-function TakeInboxMoney(i) server(i, function(m) m.money = 0 end) end
+function GetMoney() return GOLD end
+function TakeInboxMoney(i)
+    server(i, function(m)
+        local n = m.money or 0
+        m.money = 0
+        if BAGLAG then C_Timer.After(BAGLAG, function() GOLD = GOLD + n end) else GOLD = GOLD + n end
+    end)
+end
 -- auction and returned mail can only be deleted
 function InboxItemCanDelete(i) return inbox[i].invoice ~= nil or inbox[i].returned == true end
 function ReturnInboxItem(i)
@@ -140,12 +148,18 @@ function ReturnInboxItem(i)
     end)
 end
 function TakeInboxItem(i, s)
+    local it = inbox[i].items[s]
     server(i, function(m)
+        if m.items[s] ~= it then return end        -- asked for twice
         if m.items[s] == refuse then
             ns.inboxEvents._s.OnEvent(nil, "MAIL_FAILED", refuse)
             return
         end
         table.remove(m.items, s)
+        local id, n = it, 1
+        if type(it) == "table" then id, n = it[1], it[2] end
+        local function land() HAVE[id] = (HAVE[id] or 0) + n end
+        if BAGLAG then C_Timer.After(BAGLAG, land) else land() end
         FREE = FREE - 1
     end)
 end
@@ -240,6 +254,7 @@ local function fresh(db)
     BTN, CTRL, ALT, SHIFT, conjured = nil, false, false, false, nil
     clock, timers, out, bags, mail, used = 0, {}, {}, { [0] = {}, [1] = {} }, {}, {}
     asked, HELD = {}, nil
+    HAVE, QUIET, BAGLAG, GOLD = {}, false, nil, 5000
     inbox, taken, refuse, PENDING, SILENT, FREE, LATER, OPENING = {}, 0, nil, false, false, 50, 0, false
     InboxFrame, OpenAllMail = obj(), obj()
     sentBack = {}
@@ -1771,6 +1786,83 @@ test("inbox items: the list, all of one item", function()
     InboxFrame:Hide()
     eq(w:IsShown(), false)
     eq(ns.mailItemsTab:IsShown(), false)
+end)
+test("inbox items: a stack is counted once when the inbox changes early", function()
+    local function three()
+        inbox = {
+            { subject = "a", items = { { 7, 13 } } },
+            { subject = "b", items = { { 7, 20 } } },
+            { subject = "c", items = { { 7, 7 } } },
+        }
+    end
+    three()
+    HAVE[7] = 100
+    openInbox()
+    -- new mail is on its way before the first stack has come, and the game does not say it is busy
+    QUIET = true
+    ns.InboxTakeItem(7)
+    LATER = 1
+    advance(4)
+    eq(said("took 40 Item 7."), true)
+    eq(taken, 3, "no stack is asked for twice")
+    eq(HAVE[7], 140)
+    -- the bags are slower than the inbox
+    three()
+    BAGLAG = 0.5
+    out = {}
+    ns.InboxTakeItem(7)
+    advance(1)
+    eq(taken, 6, "does not wait for the bags between stacks")
+    advance(5)
+    eq(said("took 40 Item 7."), true)
+    eq(HAVE[7], 180)
+    -- no answer: nothing is claimed
+    three()
+    SILENT, out = true, {}
+    ns.InboxTakeItem(7)
+    LATER = 2
+    advance(8)
+    eq(said("took nothing. Stopped, the next mail could not be taken."), true)
+end)
+test("inbox: mail and gold are counted once when the inbox changes early", function()
+    local function two()
+        inbox = { { subject = "a", money = 10000 }, { subject = "b", money = 500, items = { 8, 8 } } }
+    end
+    two()
+    openInbox()
+    QUIET = true
+    ns.InboxStart("other")
+    LATER = 1
+    advance(5)
+    eq(said("All Other: 2 mails opened, 1g 5s."), true)
+    eq(taken, 4, "nothing is asked for twice")
+    -- the purse and the bags are slower than the inbox
+    two()
+    BAGLAG, out = 0.5, {}
+    ns.InboxTakeGold()
+    LATER = 2
+    advance(5)
+    eq(said("Take gold: 1 mail opened, 1g 5s."), true)
+    eq(GOLD, 5000 + 2 * 10500)
+    -- no answer: nothing is claimed
+    two()
+    SILENT, out = true, {}
+    ns.InboxTakeGold()
+    LATER = 3
+    advance(8)
+    eq(said("Take gold: 0 mails opened. Stopped, the next mail could not be taken."), true)
+end)
+test("inbox: returned mail is counted once when the inbox changes early", function()
+    inbox = { { subject = "a", from = "Bob", letter = true }, { subject = "b", from = "Bob", letter = true } }
+    openInbox()
+    ns.TickMail(1, true) ns.TickMail(2, true)
+    QUIET = true
+    ns.InboxTicked("return")
+    LATER = 1
+    advance(4)
+    eq(said("Return ticked: 2 mails returned."), true)
+    eq(taken, 2)
+    eq(#sentBack, 2)
 end)
 test("inbox items: a number of them", function()
     inbox = {

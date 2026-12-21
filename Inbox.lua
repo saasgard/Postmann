@@ -9,6 +9,7 @@ local ADDON, ns = ...
 
 local DELAY = 0.15        -- the game's own pace
 local TIMEOUT = 5         -- seconds to wait for the server before giving up
+local SETTLE = 2          -- seconds to wait at the end for the last of it to reach the bags
 
 ns.CATEGORIES = {
     { key = "sold",      label = "All Sold" },
@@ -227,7 +228,7 @@ end
 -- Opening and returning
 ---------------------------------------------------------------------------
 local job       -- { action =, want =, label =, mails =, money =, failed = {}, skip = {}, waiting =, since =, last = }
-                -- taking items: picks = { { item =, name =, limit = (nil for all), got = }, ... }, at =
+                -- taking items: picks = { { item =, name =, limit = (nil for all), got =, had = }, ... }, at =
 
 local function Visible() return InboxFrame ~= nil and InboxFrame:IsVisible() and true or false end
 
@@ -241,6 +242,70 @@ local function Signature()
         t[#t + 1] = tostring(money) .. "/" .. tostring(items)
     end
     return table.concat(t, " ")
+end
+
+-- How many of an item you carry. nil when the game does not say.
+local function Carried(itemID)
+    local n = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID)
+    if ns.IsSecret(n) then return nil end
+    return tonumber(n)
+end
+
+local function InMail(itemID)
+    for _, e in ipairs(ns.MailItems()) do
+        if e.item == itemID then return e.total end
+    end
+    return 0
+end
+
+-- What has come is what the bags have gained. The inbox can change for other reasons, like new mail.
+local function CountPick(pick)
+    local now = pick.had and Carried(pick.item)
+    if now then pick.got = math.max(0, now - pick.had) end
+end
+
+local function Purse()
+    local n = GetMoney and GetMoney()
+    if ns.IsSecret(n) then return nil end
+    return tonumber(n)
+end
+
+local function CountMoney(j)
+    local now = j.purse and Purse()
+    if now then j.money = math.max(0, now - j.purse) end
+end
+
+-- What you have of the thing asked for, and how much of it is in the mail. For a return only the ticked mail
+-- that can go back. nil when the game does not say.
+local function Amounts(last)
+    if last.record then
+        local _, _, back = ns.TickedCounts()
+        return nil, back
+    elseif last.item then
+        return Carried(last.item), InMail(last.item)
+    elseif last.money > 0 then
+        return Purse(), ns.MailGoldToTake()
+    end
+end
+
+-- Whether the thing asked for has left the mail. The bags can be slower, so they are only checked at the end
+-- (Settled), or here after TIMEOUT when the mail still shows it.
+local function Arrived(last, late)
+    local has, rest = Amounts(last)
+    local left = rest and last.rest and rest < last.rest
+    if last.record then return left or (late and Signature() ~= job.waiting) end
+    if not has or not last.has then return Signature() ~= job.waiting end
+    return left or (late and has > last.has)
+end
+
+-- Whether everything that left the mail has reached the bags and the purse
+local function Settled(j)
+    for _, p in ipairs(j.picks or {}) do
+        local now = p.had and Carried(p.item)
+        if now and now - p.had < p.got then return false end
+    end
+    local now = j.purse and Purse()
+    return not now or now - j.purse >= j.money
 end
 
 -- Not the days left: they can change while the mail is open
@@ -266,7 +331,8 @@ end
 
 function ns.InboxBusy() return job ~= nil end
 
-function ns.InboxStop(why)
+-- settled: the bags have had time to catch up, so they decide the numbers
+function ns.InboxStop(why, settled)
     local j = job
     if not j then return end
     job = nil
@@ -275,12 +341,14 @@ function ns.InboxStop(why)
     if j.picks then
         local parts, over = {}, {}
         for _, p in ipairs(j.picks) do
+            if settled then CountPick(p) end
             if p.got > 0 then parts[#parts + 1] = p.got .. " " .. p.name end
             if p.limit and p.got > p.limit then over[#over + 1] = p.name end
         end
         text = #parts > 0 and "took " .. table.concat(parts, ", ") .. "." or "took nothing."
         if #over > 0 then text = text .. " Whole stacks only, so you got more " .. table.concat(over, ", ") .. " than you asked for." end
     else
+        if settled then CountMoney(j) end
         text = ("%s: %d %s %s"):format(j.label, j.mails, j.mails == 1 and "mail" or "mails", j.verb)
         if j.money > 0 then text = text .. ", " .. ns.Coins(j.money) end
         text = text .. "."
@@ -419,7 +487,18 @@ local function Again()
     end)
 end
 
+-- Nothing more to take: waits for the bags, then says what came
+local function Finish(why)
+    job.ending, job.why, job.since = true, why, GetTime()
+    if Settled(job) then return ns.InboxStop(why, true) end
+    Again()
+end
+
 function Tick()
+    if job.ending then
+        if Settled(job) or GetTime() - job.since > SETTLE then return ns.InboxStop(job.why, true) end
+        return Again()
+    end
     if not Visible() then return ns.InboxStop("Stopped, the inbox was closed.") end
     -- the game's own Open All has been started
     if OpenAllMail and not OpenAllMail:IsEnabled() then return ns.InboxStop("Stopped.") end
@@ -430,8 +509,9 @@ function Tick()
     end
     if job.waiting then
         -- never ask twice for the same thing: the game may be asking you about money from a stranger
-        if Signature() == job.waiting then
-            if now - job.since > TIMEOUT then
+        local late = now - job.since > TIMEOUT
+        if not Arrived(job.last, late) then
+            if late then
                 return ns.InboxStop(("Stopped, the next mail could not be %s."):format(job.action == "return" and "returned" or "taken"))
             end
             return Again()
@@ -451,18 +531,24 @@ function Tick()
     end
     if job.action == "return" then
         local index, record = FindReturn(job)
-        if not index then return ns.InboxStop() end
+        if not index then return Finish() end
         job.waiting, job.since = Signature(), now
         job.last = { record = record, money = 0, done = true }
+        job.last.has, job.last.rest = Amounts(job.last)
         ReturnInboxItem(index)
         if job then Again() end
         return
     end
     local index, slot, money, items, count, left = FindNext(job)
-    if not index then return ns.InboxStop(slot and "Your bags are full." or nil) end
+    if not index then return Finish(slot and "Your bags are full." or nil) end
     job.waiting, job.since = Signature(), now
     job.last = { key = MailKey(index), money = money, count = count, pick = job.picks and job.picks[job.at],
                  done = items == 0 or (not not slot and items == 1 and (left or 0) == 0) }
+    if slot then
+        local _, itemID = GetInboxItem(index, slot)
+        if not ns.IsSecret(itemID) then job.last.item = itemID end
+    end
+    job.last.has, job.last.rest = Amounts(job.last)
     if slot then TakeInboxItem(index, slot) else TakeInboxMoney(index) end
     if job then Again() end
 end
@@ -471,6 +557,7 @@ local function Begin(j)
     if job or not Visible() then return end
     if OpenAllMail and not OpenAllMail:IsEnabled() then return ns.Print("the game is already opening mail.") end
     j.mails, j.money, j.failed, j.skip, j.since = 0, 0, {}, {}, GetTime()
+    j.purse = Purse()
     job = j
     if j.action == "open" and C_Mail and C_Mail.SetOpeningAll then C_Mail.SetOpeningAll(true) end
     Draw()
@@ -496,7 +583,8 @@ function ns.InboxTakeItems(wanted)
             local limit = tonumber(w)
             limit = limit and limit >= 1 and math.floor(limit) or nil
             local plan = limit and ns.PlanStacks(e.counts, limit)
-            picks[#picks + 1] = { item = e.item, name = e.name, limit = plan and limit or nil, plan = plan, got = 0 }
+            picks[#picks + 1] = { item = e.item, name = e.name, limit = plan and limit or nil, plan = plan, got = 0,
+                                  had = Carried(e.item) }
         end
     end
     if #picks == 0 then return ns.Print("those items are not in your mail any more.") end
