@@ -1,4 +1,4 @@
-# Not released yet
+# Postmann 1.6.0
 
 - A window with the mailboxes of all your characters: each mail with its gold, items and the time it has left. Open it from the second tab on the side of the inbox, from Settings, or anywhere with /pm mail. The search box finds an item in all of them.
 - The game never shows another character's mail, so you see each mailbox as it was the last time that character had it open. Open it once on each character to fill the window.
