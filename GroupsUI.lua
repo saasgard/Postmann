@@ -97,7 +97,7 @@ end
 
 local function DragStart()
     drag = press
-    GameTooltip:Hide()
+    ns.HideTip()
     ghost.text:Show()
     if drag.group then
         ghost.icon:Hide()
@@ -296,7 +296,10 @@ local function List(parent, count, rows, onClick, onWheel)
         rows[i] = r
     end
     parent:EnableMouseWheel(true)
-    parent:SetScript("OnMouseWheel", function(_, delta) onWheel(-delta * 2) end)
+    parent:SetScript("OnMouseWheel", function(_, delta)
+        onWheel(-delta * 2)
+        if not drag then ns.RetipRows(rows) end
+    end)
     parent:EnableMouse(true)
     parent:SetScript("OnReceiveDrag", function() TakeHeld() end)
     parent:SetScript("OnMouseUp", function() TakeHeld() end)
@@ -477,16 +480,12 @@ local function Build()
         row:SetScript("OnMouseDown", function(self, button)
             if button == "LeftButton" and self.group then Press(nil, self.group) end
         end)
-        row:SetScript("OnEnter", function(self)
-            local g = self.group
-            if not g or drag then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(ns.GroupPath(g), 1, 1, 1)
-            GameTooltip:AddLine(g.parent and "Drag it to another group to put it there. Right-click to make it a group of its own."
-                or "Drag it to another group to make it a subgroup of that one.", 0.6, 0.6, 0.6, true)
-            GameTooltip:Show()
+        ns.TipOn(row, function() return row.group and not drag end, function()
+            local g = row.group
+            ns.TipTitle(ns.GroupPath(g))
+            ns.TipControls(g.parent and { { "Drag", "put it under another group" }, { "Right-click", "make it a group of its own" } }
+                or { { "Drag", "make it a subgroup of another" } })
         end)
-        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
         row.fold = ns.FoldButton(row, function()
             local g = row.group
             if not g then return end
@@ -501,7 +500,7 @@ local function Build()
     win.noGroups:SetPoint("TOPLEFT", 10, -12)
     win.noGroups:SetWidth(LEFT_W - 20)
     win.noGroups:SetWordWrap(true)
-    win.noGroups:SetTextColor(0.6, 0.6, 0.6)
+    win.noGroups:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
     win.noGroups:SetText("No groups yet. Press New.")
     win.new = ns.Button(win, "New", function()
         Choose(ns.Change("a new group", function() return ns.NewGroup() end).id)
@@ -509,8 +508,7 @@ local function Build()
         win.name:SetFocus()
         win.name:HighlightText()
     end)
-    win.new:SetPoint("BOTTOMLEFT", PAD, 12)
-    win.new:SetWidth(LEFT_W / 3 - 2)
+    ns.InRow(win.new, 1, 3, PAD, 12, LEFT_W)
     win.newSub = ns.Button(win, "New sub", function()
         local g = Chosen()
         if not g then return end
@@ -519,12 +517,10 @@ local function Build()
         win.name:SetFocus()
         win.name:HighlightText()
     end)
-    win.newSub:SetPoint("BOTTOMLEFT", PAD + LEFT_W / 3, 12)
-    win.newSub:SetWidth(LEFT_W / 3 - 2)
+    ns.InRow(win.newSub, 2, 3, PAD, 12, LEFT_W)
     ns.Tip(win.newSub, "New subgroup", "Makes a group under the chosen one, for example Leather under Leatherworking.")
     win.delete = ns.Button(win, "Delete", Delete)
-    win.delete:SetPoint("BOTTOMLEFT", PAD + 2 * LEFT_W / 3, 12)
-    win.delete:SetWidth(LEFT_W / 3)
+    ns.InRow(win.delete, 3, 3, PAD, 12, LEFT_W)
 
     -- right: the chosen one
     local x = PAD + LEFT_W + 8
@@ -548,7 +544,7 @@ local function Build()
     win.search:SetPoint("TOPRIGHT", -PAD, -HEAD - 27)
     win.search.hint = ns.Text(win.search)
     win.search.hint:SetPoint("LEFT", 7, 0)
-    win.search.hint:SetTextColor(0.5, 0.5, 0.5)
+    win.search.hint:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
     win.search.hint:SetText("Search in this group")
     win.search:SetScript("OnTextChanged", function(self, byUser)
         self.hint:SetShown(self:GetText() == "")
@@ -578,7 +574,7 @@ local function Build()
             return true
         end)
         wipe(picked)
-        GameTooltip:Hide()
+        ns.HideTip()
         Refresh()
     end, function(by)
         rightOffset = rightOffset + by
@@ -588,21 +584,24 @@ local function Build()
         row:SetScript("OnMouseDown", function(self, button)
             if button == "LeftButton" then Press(self.line) end
         end)
-        row:SetScript("OnEnter", function(self)
-            if not self.line or drag then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink("item:" .. self.line.item)
-            local also = ns.AlsoIn(self.line.item, Chosen())
-            if #also > 0 then GameTooltip:AddLine("Also in: " .. table.concat(also, ", "), 1, 0.82, 0, true) end
-            GameTooltip:AddLine("Drag to another group to move it, hold Ctrl or Shift to copy it. Right-click to take it out. Ctrl-click or Shift-click to select several.", 0.6, 0.6, 0.6, true)
-            GameTooltip:Show()
+        ns.TipOn(row, function() return row.line and not drag end, function()
+            local also = ns.AlsoIn(row.line.item, Chosen())
+            ns.TipItem(row.line.item, function()
+                if #also > 0 then ns.TipText("Also in: " .. table.concat(also, ", ")) end
+                ns.TipControls({
+                    { "Drag", "move it to another group" },
+                    { "Ctrl or Shift and drag", "copy it" },
+                    { "Right-click", "take it out" },
+                    { "Ctrl-click", "select one more" },
+                    { "Shift-click", "select all in between" },
+                })
+            end)
         end)
-        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
     win.help = ns.Text(win.items)
     win.help:SetWidth(WIDTH - LEFT_W - 3 * PAD - 24)
     win.help:SetWordWrap(true)
-    win.help:SetTextColor(0.6, 0.6, 0.6)
+    win.help:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
     BuildBox(r)
 
     -- under it: one line for each mode, then the buttons
@@ -613,17 +612,13 @@ local function Build()
     win.add = ns.Button(win, "Add ID", AddFromField)
     win.add:SetPoint("BOTTOMRIGHT", -PAD, 40)
     win.add:SetWidth(66)
-    ns.Tip(win.id, "Item ID", "One or more item IDs, or a Wowhead link. Press Enter to add them.")
+    ns.Tip(win.id, "Item ID", "One or more item IDs, or a Wowhead link.", { { "Enter", "add them" } })
     win.status = ns.Text(win)
     win.status:SetPoint("BOTTOMLEFT", x + 2, 45)
     win.status:SetPoint("BOTTOMRIGHT", -PAD, 45)
 
-    local third = (WIDTH - x - PAD) / 3
     local function Bottom(i, label, onClick)
-        local b = ns.Button(win, label, onClick)
-        b:SetPoint("BOTTOMLEFT", x + (i - 1) * third, 12)
-        b:SetWidth(third - 2)
-        return b
+        return ns.InRow(ns.Button(win, label, onClick), i, 3, x, 12, WIDTH - x - PAD)
     end
     win.import = Bottom(1, "Import", function()
         mode = "import"
@@ -632,7 +627,7 @@ local function Build()
         win.box:SetFocus()
     end)
     win.export = Bottom(2, "Export", function()
-        if not Chosen() then return end
+        if not Chosen() then return ns.Print("make a group first.") end
         mode = "export"
         Refresh()
         win.ShowExport()
@@ -646,7 +641,7 @@ local function Build()
 
     win.undo = Bottom(3, "Undo", function()
         local label = ns.Undo()
-        if not label then return end
+        if not label then return ns.Print("there is nothing to undo.") end
         ns.Print(("undid %s."):format(label))
         wipe(picked)
         if not Chosen() then
@@ -655,13 +650,7 @@ local function Build()
         end
         Refresh()
     end)
-    win.undo:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Undo", 1, 1, 1)
-        GameTooltip:AddLine(ns.CanUndo() and "Undoes " .. ns.CanUndo() .. "." or "Nothing to undo.", nil, nil, nil, true)
-        GameTooltip:Show()
-    end)
-    win.undo:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    ns.Tip(win.undo, "Undo", function() return ns.CanUndo() and "Undoes " .. ns.CanUndo() .. "." or "Nothing to undo." end)
 
     win.ShowExport = function()
         local g = Chosen()
@@ -695,10 +684,12 @@ local function RefreshLeft()
             local subs = not g.parent and #ns.Subgroups(g) > 0
             r.fold:SetShown(subs)
             r.fold.Draw(g.folded)
-            r.text:SetPoint("LEFT", 6 + (g.parent and indent * 2 or indent), 0)
+            r.text:SetPoint("LEFT", 5 + (g.parent and indent * 2 or indent), 0)
             r.text:SetText(("%s (%d)"):format(g.name, ns.TreeSize(g)))
             local n = ns.GroupStacks(g, bags)
             r.count:SetText(n > 0 and n or "")
+            -- green: stacks in the bags, like in the other lists
+            r.count:SetTextColor(0.4, 0.9, 0.4)
             r.ShowChosen(g.id == chosen)
         end
     end
@@ -716,11 +707,11 @@ local function RefreshRight(g)
             local icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(line.item)
             r.icon:SetShown(icon ~= nil)
             if icon then r.icon:SetTexture(icon) end
-            r.text:SetPoint("LEFT", icon and 24 or 6, 0)
+            r.text:SetPoint("LEFT", 24, 0)
             r.text:SetText(line.text)
             -- bright when you have it
             local have = bags[line.item]
-            local v = have and 1 or 0.55
+            local v = have and 1 or ns.GREY
             r.text:SetTextColor(v, v, v)
             r.count:SetText(have and have.total or "")
             r.ShowChosen(picked[line.item] == true)
@@ -762,12 +753,14 @@ function Refresh(keepName)
     win.add:SetShown(items and g ~= nil)
     win.status:SetShown(not items)
     win.import:SetShown(items)
-    win.export:SetShown(items and g ~= nil)
+    win.export:SetShown(items)
+    win.export.SetOn(g ~= nil)
     win.toGroup:SetShown(mode == "import" and g ~= nil)
     win.toNew:SetShown(mode == "import")
     win.back:SetShown(not items)
     win.search:SetShown(items and g ~= nil)
-    win.undo:SetShown(items and ns.CanUndo() ~= nil)
+    win.undo:SetShown(items)
+    win.undo.SetOn(ns.CanUndo() ~= nil)
     win.ShowHand()
     win.delete:SetShown(g ~= nil)
     win.newSub:SetShown(g ~= nil)

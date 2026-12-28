@@ -14,6 +14,7 @@ Groups.lua
 Queue.lua
 Attach.lua
 Subject.lua
+Tooltip.lua
 Panel.lua
 Inbox.lua
 Expiry.lua
@@ -21,3 +22,4 @@ GroupsUI.lua
 SettingsUI.lua
 QueueUI.lua
 InboxItemsUI.lua
+MailboxUI.lua

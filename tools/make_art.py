@@ -1,5 +1,5 @@
 # Draws Postmann's icon and logo: a sealed letter. Needs Pillow.
-#   python tools/make_art.py          (writes Media/Icon.tga and art/*.png)
+#   python tools/make_art.py          (writes Media/*.tga and art/*.png)
 import math
 import os
 
@@ -114,6 +114,42 @@ def envelope():
     return img
 
 
+def mailbag():
+    """A leather bag with letters in it, for the tab with all mailboxes."""
+    img = layer()
+    dark, bronze = (44, 24, 10, 255), (70, 44, 14, 255)
+
+    def part(mask, stops, line):
+        img.alpha_composite(shadow(mask, 18, 0, 14, 170))
+        img.alpha_composite(clip(vertical((S, S), stops), mask))
+        rim = ImageChops.subtract(mask.filter(ImageFilter.MaxFilter(13)), mask.filter(ImageFilter.MinFilter(9)))
+        img.paste(line, (0, 0), rim)
+
+    def letter(size, angle):
+        return envelope().rotate(angle, Image.BICUBIC, center=(512, 530)).resize((size, size), Image.LANCZOS)
+
+    # the one behind is a little darker
+    r, g, b, a = letter(620, 62).split()
+    img.alpha_composite(Image.merge("RGBA", [x.point(lambda v: int(v * 0.86)) for x in (r, g, b)] + [a]), (90, 20))
+    img.alpha_composite(letter(640, 104), (300, 0))
+    part(shape(lambda d: (d.rounded_rectangle([130, 400, 894, 930], radius=130, fill=255),
+                          d.rectangle([130, 400, 894, 600], fill=255))),
+         [(0, (150, 92, 46)), (0.4, (150, 92, 46)), (0.92, (84, 46, 20)), (1, (84, 46, 20))], dark)
+    part(shape(lambda d: (d.rectangle([110, 390, 914, 560], fill=255), d.pieslice([110, 330, 914, 790], 0, 180, fill=255))),
+         [(0, (196, 128, 68)), (0.38, (196, 128, 68)), (0.78, (122, 70, 32)), (1, (122, 70, 32))], dark)
+    # the seam and the buckle
+    ImageDraw.Draw(img).arc([146, 350, 878, 754], 4, 176, fill=(232, 182, 112, 255), width=12)
+    part(shape(lambda d: d.rounded_rectangle([420, 650, 604, 850], radius=34, fill=255)),
+         [(0, (236, 196, 120)), (0.63, (226, 180, 100)), (0.84, (150, 104, 46)), (1, (120, 80, 32))], bronze)
+    ImageDraw.Draw(img).rounded_rectangle([468, 700, 556, 800], radius=16, fill=(58, 30, 12, 255))
+    # square, with the bag in the middle
+    img = img.crop(img.getbbox())
+    n = max(img.size)
+    out = layer((n, n))
+    out.alpha_composite(img, ((n - img.width) // 2, (n - img.height) // 2))
+    return out
+
+
 def icon():
     img = layer()
     card = shape(lambda d: d.rounded_rectangle([24, 24, S - 24, S - 24], radius=170, fill=255))
@@ -167,6 +203,7 @@ def main():
     # the letter alone, for the tab on the mail window
     alone = envelope().rotate(7, Image.BICUBIC, center=(512, 530)).crop((92, 110, 932, 950))
     alone.resize((128, 128), Image.LANCZOS).save(os.path.join(ROOT, "Media", "Letter.tga"))
+    mailbag().resize((128, 128), Image.LANCZOS).save(os.path.join(ROOT, "Media", "Mailbag.tga"))
     mark.resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, "art", "icon_512.png"))
     mark.resize((400, 400), Image.LANCZOS).save(os.path.join(ROOT, "art", "curseforge_400.png"))
     logo(mark).save(os.path.join(ROOT, "art", "logo.png"))
@@ -180,4 +217,5 @@ def main():
     sheet.save(os.path.join(ROOT, "art", "sizes.png"))
 
 
-main()
+if __name__ == "__main__":
+    main()

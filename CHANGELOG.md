@@ -1,3 +1,14 @@
+# Not released yet
+
+- A window with the mailboxes of all your characters: each mail with its gold, items and the time it has left. Open it from the second tab on the side of the inbox, from Settings, or anywhere with /pm mail. The search box finds an item in all of them.
+- The game never shows another character's mail, so you see each mailbox as it was the last time that character had it open. Open it once on each character to fill the window.
+- Fill mail, Post in the queue window and Take in the inbox list are bigger and have their own row. Choose none and Take gold are below Take.
+- Buttons with nothing to do are grey. A click on Fill mail, Post, Take, Clear or Undo still says why. Clear, From groups, Export and Undo used to disappear.
+- Settings shows which of its two lists is open, and the Groups button is marked while its page is open.
+- Headings have a dark band and some space above them, and names have the same text size in every list.
+- Tooltips start with what something is, such as a character's class and whether they are in your guild. The clicks are listed below that, and three or more wait until you hold Shift.
+- The tooltip follows when you scroll a list.
+
 # Postmann 1.5.1
 
 - When you take items from the inbox list, the number in chat is now what your bags gained. Before, a stack could be counted twice, so it could say 53 when you got 40. The mail and gold totals from All Sold, Open ticked, Take gold and the others are checked the same way.

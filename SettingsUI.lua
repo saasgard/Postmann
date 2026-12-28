@@ -3,8 +3,9 @@
 
 local ADDON, ns = ...
 
-local WIDTH, HEIGHT, PAD, HEAD = 520, 456, 14, 32
-local LEFT_W, ROW, ROWS = 230, 20, 13
+local WIDTH, HEIGHT, PAD, HEAD = 520, 495, 14, 32
+local LEFT_W, ROW, ROWS = 230, 20, 15
+local ROOM, SECTION = 300, 8        -- for the rows on the right, and the space between two sections
 local GOLD = { 1, 0.82, 0 }
 
 local win
@@ -18,16 +19,20 @@ local Refresh
 
 function ns.SettingsShown() return win ~= nil and win:IsShown() and true or false end
 
-local function Header(parent, text, x, y)
-    local t = ns.Text(parent)
-    t:SetPoint("TOPLEFT", x, y)
+local function Header(parent, text, y)
+    local h = CreateFrame("Frame", nil, parent)
+    h:SetHeight(18)
+    h:SetPoint("TOPLEFT", 4, y)
+    h:SetPoint("TOPRIGHT", -4, y)
+    ns.HeadBand(h)(true)
+    local t = ns.Text(h)
+    t:SetPoint("LEFT", 6, 0)
     t:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
     t:SetText(text)
-    return t
 end
 
 local function BuildSettings(f)
-    local y = -10
+    local y = -6
     local function Place(b, height)
         b:SetPoint("TOPLEFT", 10, y)
         b:SetPoint("TOPRIGHT", -10, y)
@@ -35,8 +40,8 @@ local function BuildSettings(f)
         return b
     end
     local function Section(text)
-        Header(f, text, 10, y)
-        y = y - 18
+        Header(f, text, y)
+        y = y - 20
     end
     local function Toggle(key, label, tip, after)
         local b = Place(ns.CheckButton(f, label, function()
@@ -59,7 +64,7 @@ local function BuildSettings(f)
         b.key = c.key
         win.skins[i] = b
     end
-    y = y - 4
+    y = y - SECTION
 
     Section("Right-click in your bags to add")
     win.clicks = {}
@@ -70,10 +75,10 @@ local function BuildSettings(f)
             ns.RefreshPanel()
         end), 25)
         b.label = c[2]
-        ns.Tip(b, c[2], "The key to hold while you right-click an item in your bags. Click here to choose another one.")
+        ns.Tip(b, c[2], "The key to hold while you right-click an item in your bags.", { { "Click", "choose another key" } })
         win.clicks[c[1]] = b
     end
-    y = y - 4
+    y = y - SECTION
 
     Section("Sending")
     win.keep = Toggle("keep", "Keep the recipient", "The name stays after you send, and comes back the next time you open Send Mail.")
@@ -83,7 +88,7 @@ local function BuildSettings(f)
     win.goldSubject = Toggle("goldSubject", "Gold as the subject",
         "A mail with only gold gets the amount as its subject, like 12g 50s. A subject you write yourself stays.",
         function() ns.FillSubject() end)
-    y = y - 4
+    y = y - SECTION
 
     Section("Inbox")
     win.ticks = Toggle("inboxTicks", "Tick boxes on the mail",
@@ -98,11 +103,13 @@ local function BuildSettings(f)
         ns.RefreshPanel()
     end), 25)
     ns.Tip(win.expire, "Warn about mail running out",
-        "Mail with items or gold that runs out within this many days is named in chat when you log in, and marked in red beside your characters in the list. Each character's mail is known from the last time it opened the mailbox. Click to choose another number.")
-    y = y - 6
+        "Mail with items or gold that runs out within this many days is named in chat when you log in, and marked in red beside your characters in the list. Each character's mail is known from the last time it opened the mailbox.", { { "Click", "choose another number" } })
+    y = y - SECTION
 
     win.groups = Place(ns.Button(f, "Edit groups", function() ns.ToggleGroups() end), 25)
     win.queue = Place(ns.Button(f, "Open the queue", function() ns.ToggleQueue() end), 25)
+    win.mailboxes = Place(ns.Button(f, "See all mailboxes", function() ns.ToggleMailboxes() end), 25)
+    ns.Tip(win.mailboxes, "See all mailboxes", "The mail of all your characters, from the last time each one had its mailbox open. /pm mail opens it anywhere.")
     win.place = Place(ns.Button(f, "Move the list back to the mail", function()
         ns.db.pos = nil
         ns.PlacePanel()
@@ -118,15 +125,14 @@ local function BuildRight(f)
     win.tabs = {}
     for i, t in ipairs({ { "names", "Groups by name" }, { "never", "Never mail" } }) do
         local b = ns.Button(f, t[2], function() Show(t[1]) end)
-        b:SetWidth((WIDTH - LEFT_W - 2 * PAD - 8 - 20) / 2 - 1)
-        if i == 1 then b:SetPoint("TOPLEFT", 10, -10) else b:SetPoint("TOPRIGHT", -10, -10) end
+        b:SetWidth((WIDTH - LEFT_W - 2 * PAD - 8 - 8 - 3) / 2)
+        if i == 1 then b:SetPoint("TOPLEFT", 4, -6) else b:SetPoint("TOPRIGHT", -4, -6) end
         win.tabs[t[1]] = b
     end
     for i = 1, ROWS do
         local r = CreateFrame("Button", nil, f)
         r:SetHeight(ROW)
-        r:SetPoint("TOPLEFT", 6, -38 - (i - 1) * ROW)
-        r:SetPoint("TOPRIGHT", -6, -38 - (i - 1) * ROW)
+        r.ShowHead = ns.HeadBand(r)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r.ShowHover = ns.Bar(r, "HIGHLIGHT", 1, 1, 1, 0.1)
         r.text = ns.Text(r)
@@ -148,33 +154,31 @@ local function BuildRight(f)
             else
                 opened, offset = { name = row.name }, 0
             end
-            GameTooltip:Hide()
+            ns.HideTip()
             Refresh()
             ns.RefreshPanel()
         end)
-        r:SetScript("OnEnter", function(self)
-            local row = self.row
-            if not row or row.header or row.back then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(row.text, 1, 1, 1)
-            GameTooltip:AddLine(row.remove and "Right-click to take this off the list."
-                or row.toggle and "Click to turn this group on or off for the name."
-                or "Click to choose the groups.", nil, nil, nil, true)
-            GameTooltip:Show()
+        ns.TipOn(r, function() return r.row and not r.row.header and not r.row.back end, function()
+            local row = r.row
+            if row.name then return ns.NameTip(row.name, { { "Click", "choose its groups" } }) end
+            ns.TipTitle(row.text)
+            ns.TipControls({ row.remove and { "Right-click", "take it off the list" }
+                or row.toggle and { "Click", "turn it on or off for the name" }
+                or { "Click", "choose the groups" } })
         end)
-        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         rows[i] = r
     end
     f:EnableMouseWheel(true)
     f:SetScript("OnMouseWheel", function(_, delta)
         offset = offset - delta * 2
         Refresh()
+        ns.RetipRows(rows)
     end)
     win.help = ns.Text(f)
     win.help:SetPoint("BOTTOMLEFT", 10, 10)
     win.help:SetWidth(WIDTH - LEFT_W - 2 * PAD - 8 - 20)
     win.help:SetWordWrap(true)
-    win.help:SetTextColor(0.6, 0.6, 0.6)
+    win.help:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
 end
 
 local function Build()
@@ -208,6 +212,7 @@ function Refresh()
         or ("Warn about mail: %s before"):format(ns.TimeLeft(days * 86400)))
     local never = ns.NeverRows()
     win.tabs.never.text:SetText(("Never mail (%d)"):format(#never))
+    for key, b in pairs(win.tabs) do b.SetPicked(key == page) end
     local list, help
     if page == "never" then
         list = never
@@ -225,12 +230,11 @@ function Refresh()
         end
         help = "Click a name to choose its groups. The number is how many are ticked."
     end
-    offset = math.max(0, math.min(offset, #list - ROWS))
-    for i, r in ipairs(rows) do
-        local row = list[i + offset]
-        r.row = row
-        r:SetShown(row ~= nil)
+    offset = ns.LayRows(rows, list, offset, ROOM, 34)
+    for _, r in ipairs(rows) do
+        local row = r.row
         if row then
+            r.ShowHead(row.header ~= nil)
             r.DrawGroup(row)
             r.ShowHover(not row.header)
             r.text:SetText(row.header or row.text)

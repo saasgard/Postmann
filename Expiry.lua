@@ -1,7 +1,9 @@
 -- Postmann - Expiry.lua
 -- Warns before mail with items or gold runs out. The game only says how long mail has left while the
 -- mailbox is open, so each character's inbox is noted when it is seen, and the warnings come from that note:
--- db.mail[name] = { at = time seen, ends = { times the mails run out, soonest first }, hidden = mails not shown }
+-- db.mail[name] = { at = time seen, ends = { times the mails run out, soonest first }, hidden = mails not shown,
+--   mails = { { from =, subject =, money =, cod =, ends =, items = { { id =, name =, count = } } }, ... } }
+-- The mails are for the window with all your mailboxes, see MailboxUI.lua.
 
 local ADDON, ns = ...
 
@@ -15,14 +17,35 @@ local function Now() return time and time() or GetTime() end
 ns.TEST_DAYS = 31
 local function Days() return ns.testDays or ns.db.expireDays or 0 end
 
+local function Plain(v, kind)
+    if ns.IsSecret(v) or type(v) ~= kind or v == "" then return nil end
+    return v
+end
+
+local function ReadMail(i, now)
+    local _, _, from, subject, money, cod, daysLeft = GetInboxHeaderInfo(i)
+    daysLeft = Plain(daysLeft, "number")
+    local m = { from = Plain(from, "string"), subject = Plain(subject, "string"), money = Plain(money, "number"),
+                cod = Plain(cod, "number"), ends = daysLeft and now + daysLeft * DAY, items = {} }
+    for slot = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+        if HasInboxItem(i, slot) then
+            local name, id, _, count = GetInboxItem(i, slot)
+            id = Plain(id, "number")
+            if id then m.items[#m.items + 1] = { id = id, name = Plain(name, "string"), count = Plain(count, "number") or 1 } end
+        end
+    end
+    return m
+end
+
 -- Note this character's inbox as it is now
 function ns.SaveMailNote()
     if not (ns.me and ns.db) then return end
     local num, total = GetInboxNumItems()
     num, total = num or 0, total or 0
     if ns.IsSecret(num) or ns.IsSecret(total) then return end
-    local now, ends = Now(), {}
+    local now, ends, mails = Now(), {}, {}
     for i = 1, num do
+        mails[i] = ReadMail(i, now)
         local _, _, _, _, money, _, daysLeft, items = GetInboxHeaderInfo(i)
         if not (ns.IsSecret(money) or ns.IsSecret(daysLeft) or ns.IsSecret(items)) and type(daysLeft) == "number"
             and ((money or 0) > 0 or (items or 0) > 0) then
@@ -30,7 +53,8 @@ function ns.SaveMailNote()
         end
     end
     table.sort(ends)
-    ns.db.mail[ns.me] = { at = now, ends = ends, hidden = math.max(0, total - num) }
+    ns.db.mail[ns.me] = { at = now, ends = ends, hidden = math.max(0, total - num), mails = mails }
+    ns.RefreshMailboxes()
 end
 
 local function Note(name)
@@ -40,10 +64,13 @@ local function Note(name)
     end
 end
 
+ns.MailNote = Note
+
 function ns.ForgetMailNote(name)
     for n in pairs(ns.db.mail) do
         if ns.Same(n, name) then ns.db.mail[n] = nil end
     end
+    ns.RefreshMailboxes()
 end
 
 -- How many of a name's noted mails run out within the days chosen, and the time the first one does.

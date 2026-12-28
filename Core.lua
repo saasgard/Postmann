@@ -402,10 +402,12 @@ SlashCmdList.POSTMANN = function(msg)
         ns.ToggleGroups()
     elseif ns.Key(msg) == "queue" then
         ns.ToggleQueue()
+    elseif ns.Key(msg) == "mail" then
+        ns.ToggleMailboxes()
     elseif ns.Key(msg) == "mailtest" then
         ns.MailTest()
     elseif ns.Clean(msg) and ns.Key(msg) ~= "settings" then
-        ns.Print("/pm opens the settings, /pm groups opens your groups, /pm queue opens the queue, /pm reset moves the list back beside the mail window.")
+        ns.Print("/pm opens the settings, /pm groups opens your groups, /pm queue opens the queue, /pm mail shows the mailboxes of your characters, /pm reset moves the list back beside the mail window.")
     else
         ns.ToggleSettings()
     end

@@ -6,12 +6,12 @@
 local ADDON, ns = ...
 
 local WIDTH, HEIGHT, PAD, HEAD = 280, 430, 14, 32
-local SEARCH = 30                 -- the row with the search box and Take gold
+local SEARCH = 28                 -- the row with the search box
 local ROW, ROWS = 20, 15          -- 15 rows are made; as many as fit are used
-local TOP, BOTTOM = 62, 62        -- what is above and below the list
+local TOP, BOTTOM = HEAD + SEARCH, 69        -- what is above and below the list
 local shownRows = ROWS
 
-local win, tab
+local win, tab, boxesTab
 local offset = 0
 local editing                     -- the itemID whose number is being typed
 local chosen = {}                 -- [itemID] = how many, or true for all
@@ -27,10 +27,10 @@ local function Build()
     ns.mailItemsWindow = win
     win.search = ns.Field(win)
     win.search:SetPoint("TOPLEFT", PAD, -HEAD)
-    win.search:SetWidth(WIDTH - 2 * PAD - 104)
+    win.search:SetWidth(WIDTH - 2 * PAD)
     win.search.hint = ns.Text(win.search)
     win.search.hint:SetPoint("LEFT", 7, 0)
-    win.search.hint:SetTextColor(0.5, 0.5, 0.5)
+    win.search.hint:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
     win.search.hint:SetText("Search")
     win.search:SetScript("OnTextChanged", function(self)
         self.hint:SetShown(self:GetText() == "")
@@ -39,24 +39,14 @@ local function Build()
         Refresh()
     end)
     win.search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    win.gold = ns.Button(win, "Take gold", function() ns.InboxTakeGold() end)
-    win.gold:SetPoint("TOPRIGHT", -PAD, -HEAD)
-    win.gold:SetWidth(100)
-    win.gold:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Take gold")
-        GameTooltip:AddLine(("Takes the gold out of your mail, %s, and leaves the items. COD mail is left alone.")
-            :format(ns.Coins(ns.MailGoldToTake())), 0.6, 0.6, 0.6, true)
-        GameTooltip:Show()
-    end)
-    win.gold:SetScript("OnLeave", function() GameTooltip:Hide() end)
     local inset = ns.BuildInset(win)
     inset:SetPoint("TOPLEFT", PAD, -HEAD - SEARCH)
-    inset:SetPoint("BOTTOMRIGHT", -PAD, 62)
+    inset:SetPoint("BOTTOMRIGHT", -PAD, BOTTOM)
     inset:EnableMouseWheel(true)
     inset:SetScript("OnMouseWheel", function(_, delta)
         offset = offset - delta * 2
         Refresh()
+        ns.RetipRows(rows)
     end)
     for i = 1, ROWS do
         local r = CreateFrame("Button", nil, inset)
@@ -87,15 +77,13 @@ local function Build()
             end
             Refresh()
         end)
-        r:SetScript("OnEnter", function(self)
-            if not self.row then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink("item:" .. self.row.item)
-            GameTooltip:AddLine(("%d in %d %s. Click to choose it, click the number to choose how many. Shift-click takes it at once.")
-                :format(self.row.total, self.row.mails, self.row.mails == 1 and "mail" or "mails"), 0.6, 0.6, 0.6, true)
-            GameTooltip:Show()
+        ns.TipOn(r, function() return r.row end, function()
+            local row = r.row
+            ns.TipItem(row.item, function()
+                ns.TipText(("%d in %d %s."):format(row.total, row.mails, row.mails == 1 and "mail" or "mails"))
+                ns.TipControls({ { "Click", "choose it" }, { "Click the number", "choose how many" }, { "Shift-click", "take it at once" } })
+            end)
         end)
-        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         -- the number: type how many to take
         local b = CreateFrame("Button", nil, r)
         b:SetPoint("TOPRIGHT")
@@ -110,15 +98,11 @@ local function Build()
             win.amount:SetFocus()
             win.amount:HighlightText()
         end)
-        b:SetScript("OnEnter", function()
-            if not r.row then return end
-            GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-            GameTooltip:SetText("How many to take")
-            GameTooltip:AddLine("Click, type a number and press Enter. Mail gives whole stacks, so you can get a little more.",
-                0.6, 0.6, 0.6, true)
-            GameTooltip:Show()
+        ns.TipOn(b, function() return r.row end, function()
+            ns.TipTitle("How many to take")
+            ns.TipText("Mail gives whole stacks, so you can get a little more.")
+            ns.TipControls({ { "Click", "type a number" }, { "Enter", "keep it" } })
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         r.amount = b
         rows[i] = r
     end
@@ -145,11 +129,12 @@ local function Build()
     win.amount:SetScript("OnEnterPressed", function(self) Done(self, true) end)
     win.amount:SetScript("OnEscapePressed", function(self) Done(self, false) end)
     win.amount:SetScript("OnEditFocusLost", function(self) if editing then Done(self, false) end end)
-    win.note = ns.Text(win)
-    win.note:SetPoint("BOTTOMLEFT", PAD + 2, 44)
-    win.note:SetPoint("BOTTOMRIGHT", -PAD - 2, 44)
-    win.note:SetTextColor(0.6, 0.6, 0.6)
-    local half = (WIDTH - 2 * PAD) / 2
+    -- under the rows, when there is room for it
+    win.note = ns.Text(inset)
+    win.note:SetWidth(WIDTH - 2 * PAD - 20)
+    win.note:SetWordWrap(true)
+    win.note:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
+    local width = WIDTH - 2 * PAD
     win.take = ns.Button(win, "Take", function()
         if next(chosen) == nil then return ns.Print("click the items you want first.") end
         local wanted = {}
@@ -158,15 +143,24 @@ local function Build()
         ns.InboxTakeItems(wanted)
         Refresh()
     end)
-    win.take:SetPoint("BOTTOMLEFT", PAD, 12)
-    win.take:SetWidth(half - 2)
-    ns.Tip(win.take, "Take", "Takes the items you chose from your mail, all of them or the number you typed.")
+    ns.InRow(win.take, 1, 1, PAD, 37, width)
+    win.take.Main()
+    ns.Tip(win.take, "Take", function()
+        local num, total = GetInboxNumItems()
+        local waiting = math.max(0, (total or 0) - (num or 0))
+        return "Takes the items you chose from your mail, all of them or the number you typed."
+            .. (waiting > 0 and (" %d more mails are not in the inbox yet."):format(waiting) or "")
+    end)
     win.none = ns.Button(win, "Choose none", function()
         wipe(chosen)
         Refresh()
     end)
-    win.none:SetPoint("BOTTOMRIGHT", -PAD, 12)
-    win.none:SetWidth(half - 2)
+    ns.InRow(win.none, 1, 2, PAD, 12, width)
+    win.gold = ns.InRow(ns.Button(win, "Take gold", function() ns.InboxTakeGold() end), 2, 2, PAD, 12, width)
+    win.gold:SetMotionScriptsWhileDisabled(true)
+    ns.Tip(win.gold, "Take gold", function()
+        return ("Takes the gold out of your mail, %s, and leaves the items. COD mail is left alone."):format(ns.Coins(ns.MailGoldToTake()))
+    end)
     win:SetScript("OnHide", function()
         editing = nil
         ns.DrawMailItemsTab()
@@ -224,10 +218,14 @@ function Refresh()
     local n = 0
     for _ in pairs(chosen) do n = n + 1 end
     win.take.text:SetText(n > 0 and ("Take (%d)"):format(n) or "Take")
-    win.none:SetShown(n > 0)
+    win.take.SetOn(n > 0)
+    win.none.SetOn(n > 0)
     local gold = ns.MailGoldToTake()
     win.gold:SetEnabled(gold > 0)
-    win.gold:SetAlpha(gold > 0 and 1 or 0.5)
+    win.gold.SetOn(gold > 0)
+    win.note:SetShown(#items <= shownRows - 3)
+    win.note:ClearAllPoints()
+    win.note:SetPoint("TOPLEFT", 10, -12 - #items * ROW)
     if #all == 0 then
         win.note:SetText("There are no items in the mail.")
     elseif #items == 0 then
@@ -263,12 +261,11 @@ function ns.HideMailItems()
     ns.DrawMailItemsTab(false)
 end
 
--- The tab on the side of the mail window, partly behind it, while the inbox is open and the list is not
-local function BuildTab()
-    tab = CreateFrame("Button", nil, UIParent)
-    ns.mailItemsTab = tab
+-- A tab on the side of the mail window, partly behind it, while the inbox is open and the list is not
+local function SideTab(y, picture, onClick, title, body)
+    local tab = CreateFrame("Button", nil, UIParent)
     tab:SetSize(ns.TAB_W, ns.TAB_H)
-    tab:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", -ns.TUCK, -30)
+    tab:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", -ns.TUCK, y)
     -- behind the mail window, so the edge of the tab is hidden by it
     tab:SetFrameStrata("LOW")
     local hover = tab:CreateTexture(nil, "HIGHLIGHT")
@@ -283,7 +280,7 @@ local function BuildTab()
     local flat, edge = ns.FillColor(tab, 0.09, 0.07, 0.05, 1), ns.Border(tab, 0.25)
     local shine = ns.FillColor(tab, 1, 1, 1, 0.08, "HIGHLIGHT")
     local icon = tab:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\AddOns\\Postmann\\Media\\Letter")
+    icon:SetTexture(picture)
     icon:SetSize(26, 26)
     ns.Skin(function(game)
         local useArt = game and art ~= nil
@@ -297,16 +294,30 @@ local function BuildTab()
         icon:SetPoint("CENTER", useArt and 0.75 or ns.TUCK / 2, 0)
     end)
     tab:SetScript("OnClick", function()
-        GameTooltip:Hide()
-        ns.ToggleMailItems()
+        ns.HideTip()
+        onClick()
     end)
-    ns.Tip(tab, "Items in the mail", "Every item in your mail in one list. Take all of an item, or as many as you want.")
+    ns.Tip(tab, title, body)
+    return tab
+end
+
+local function BuildTabs()
+    tab = SideTab(-30, "Interface\\AddOns\\Postmann\\Media\\Letter", function() ns.ToggleMailItems() end,
+        "Items in the mail", "Every item in your mail in one list. Take all of an item, or as many as you want.")
+    ns.mailItemsTab = tab
+    boxesTab = SideTab(-34 - ns.TAB_H, "Interface\\AddOns\\Postmann\\Media\\Mailbag", function() ns.ToggleMailboxes() end,
+        "All mailboxes", "The mail of all your characters, from the last time each one had its mailbox open.")
+    ns.mailboxesTab = boxesTab
 end
 
 -- shown: the inbox is open
 local inboxOpen
 function ns.DrawMailItemsTab(shown)
     if shown ~= nil then inboxOpen = shown end
-    if inboxOpen and not tab then BuildTab() end
-    if tab then tab:SetShown(inboxOpen and not (win and win:IsShown()) and true or false) end
+    if inboxOpen and not tab then BuildTabs() end
+    if not tab then return end
+    -- the list covers the place of both
+    local show = inboxOpen and not (win and win:IsShown()) and true or false
+    tab:SetShown(show)
+    boxesTab:SetShown(show)
 end

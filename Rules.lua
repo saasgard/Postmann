@@ -112,6 +112,27 @@ function ns.ClassOf(name)
     return ns.db.classes[key]
 end
 
+-- What is known about a name, for its tooltip: "Mage, one of your characters." nil when nothing is.
+function ns.WhoIs(name)
+    local key, parts = ns.Key(name), {}
+    if not key then return nil end
+    local class = ns.ClassOf(name)
+    if class then
+        parts[1] = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]
+            or class:sub(1, 1) .. class:sub(2):lower()
+    end
+    local mine
+    for n in pairs(ns.db.chars) do mine = mine or ns.Key(n) == key end
+    if mine then
+        parts[#parts + 1] = "one of your characters"
+    elseif GuildNames()[key] then
+        parts[#parts + 1] = "in your guild"
+    end
+    if #parts == 0 then return nil end
+    local text = table.concat(parts, ", ")
+    return text:sub(1, 1):upper() .. text:sub(2) .. "."
+end
+
 function ns.IsNewName(name)
     local key = ns.Key(name)
     if not key or ns.db.known[key] or ns.IsFavorite(name) or GuildNames()[key] then return false end

@@ -4,7 +4,8 @@
 local ADDON, ns = ...
 
 local WIDTH, HEIGHT, PAD, HEAD = 500, 420, 14, 32
-local LEFT_W, ROW, LEFT_ROWS, RIGHT_ROWS = 200, 20, 14, 15
+local LEFT_W, ROW, LEFT_ROWS, RIGHT_ROWS = 200, 20, 16, 15
+local LEFT_ROOM = 336               -- for the names
 
 local win
 local chosen                      -- a name
@@ -14,7 +15,7 @@ local editing                     -- the itemID whose amount is being typed
 local left, right = {}, {}
 ns.queueNames, ns.queueItems = left, right
 
-local Refresh
+local Refresh, ItemList
 
 -- The name that clicks in the bags are queued for; "" when none is chosen; nil when the window is closed
 function ns.QueueTarget()
@@ -63,6 +64,8 @@ local function List(parent, count, rows, onClick, onWheel)
     for i = 1, count do
         local r = CreateFrame("Button", nil, parent)
         r:SetHeight(ROW)
+        r.ShowHead = ns.HeadBand(r)
+        r.ShowHead(false)
         r:SetPoint("TOPLEFT", 4, -6 - (i - 1) * ROW)
         r:SetPoint("TOPRIGHT", -4, -6 - (i - 1) * ROW)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -73,7 +76,7 @@ local function List(parent, count, rows, onClick, onWheel)
         r.icon:SetSize(16, 16)
         r.icon:SetPoint("LEFT", 4, 0)
         r.text = ns.Text(r)
-        r.text:SetPoint("LEFT", 6, 0)
+        r.text:SetPoint("LEFT", 5, 0)
         r.text:SetPoint("RIGHT", -38, 0)
         r.count = ns.Text(r, "RIGHT")
         r.count:SetPoint("RIGHT", -5, 0)
@@ -81,12 +84,14 @@ local function List(parent, count, rows, onClick, onWheel)
             if not TakeHeld(self.row and self.row.name) then onClick(self, button) end
         end)
         r:SetScript("OnReceiveDrag", function(self) TakeHeld(self.row and self.row.name) end)
-        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         rows[i] = r
     end
     parent:EnableMouse(true)
     parent:EnableMouseWheel(true)
-    parent:SetScript("OnMouseWheel", function(_, delta) onWheel(-delta * 2) end)
+    parent:SetScript("OnMouseWheel", function(_, delta)
+        onWheel(-delta * 2)
+        ns.RetipRows(rows)
+    end)
     parent:SetScript("OnReceiveDrag", function() TakeHeld() end)
     parent:SetScript("OnMouseUp", function() TakeHeld() end)
 end
@@ -109,13 +114,18 @@ local function Build()
         leftOffset = leftOffset + by
         Refresh()
     end)
+    for _, r in ipairs(left) do
+        ns.TipOn(r, function() return r.row and r.row.name end, function()
+            ns.NameTip(r.row.name, { { "Click", "choose what to queue for it" } })
+        end)
+    end
     -- another name, kept as a favorite
     win.name = ns.Field(win)
     win.name:SetPoint("BOTTOMLEFT", PAD, 12)
     win.name:SetWidth(LEFT_W)
     win.name.hint = ns.Text(win.name)
     win.name.hint:SetPoint("LEFT", 7, 0)
-    win.name.hint:SetTextColor(0.5, 0.5, 0.5)
+    win.name.hint:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
     win.name.hint:SetText("Add a name and press Enter")
     win.name:SetScript("OnTextChanged", function(self) self.hint:SetShown(self:GetText() == "") end)
     win.name:SetScript("OnEnterPressed", function(self)
@@ -132,11 +142,11 @@ local function Build()
     local x = PAD + LEFT_W + 8
     local r = ns.BuildInset(win)
     r:SetPoint("TOPLEFT", x, -HEAD)
-    r:SetPoint("BOTTOMRIGHT", -PAD, 40)
+    r:SetPoint("BOTTOMRIGHT", -PAD, 72)
     local function Remove(self, button)
         if button ~= "RightButton" or not (self.row and self.row.item) then return end
         ns.QueueRemove(chosen, self.row.item)
-        GameTooltip:Hide()
+        ns.HideTip()
         Refresh()
         ns.RefreshPanel()
     end
@@ -145,13 +155,10 @@ local function Build()
         Refresh()
     end)
     for _, row in ipairs(right) do
-        row:SetScript("OnEnter", function(self)
-            if not (self.row and self.row.item) then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink("item:" .. self.row.item)
-            GameTooltip:AddLine("Click the number to send only some of it. Right-click to take this out of the queue.",
-                0.6, 0.6, 0.6, true)
-            GameTooltip:Show()
+        ns.TipOn(row, function() return row.row and row.row.item end, function()
+            ns.TipItem(row.row.item, function()
+                ns.TipControls({ { "Click the number", "send only some of it" }, { "Right-click", "take it out of the queue" } })
+            end)
         end)
     end
 
@@ -191,30 +198,21 @@ local function Build()
             win.amount:SetFocus()
             win.amount:HighlightText()
         end)
-        b:SetScript("OnEnter", function()
-            if not (row.row and row.row.item) then return end
-            GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-            GameTooltip:SetText("How many to send")
-            GameTooltip:AddLine("Click and type a number, then press Enter. Empty or 0 sends all of it.", 0.6, 0.6, 0.6, true)
-            GameTooltip:Show()
+        ns.TipOn(b, function() return row.row and row.row.item end, function()
+            ns.TipTitle("How many to send")
+            ns.TipText("Empty or 0 sends all of it.")
+            ns.TipControls({ { "Click", "type a number" }, { "Enter", "keep it" } })
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         row.amount = b
     end
     win.help = ns.Text(r)
     win.help:SetWidth(WIDTH - x - PAD - 20)
     win.help:SetWordWrap(true)
-    win.help:SetTextColor(0.6, 0.6, 0.6)
+    win.help:SetTextColor(ns.GREY, ns.GREY, ns.GREY)
 
-    local third = (WIDTH - x - PAD) / 3
-    local function Bottom(i, label, onClick)
-        local b = ns.Button(win, label, onClick)
-        b:SetPoint("BOTTOMLEFT", x + (i - 1) * third, 12)
-        b:SetWidth(third - 2)
-        return b
-    end
-    win.fromGroups = Bottom(1, "From groups", function()
-        if not chosen then return end
+    local width = WIDTH - x - PAD
+    win.fromGroups = ns.InRow(ns.Button(win, "From groups", function()
+        if not chosen then return ns.Print("choose a name in the queue first.") end
         local n, groups = ns.QueueGroups(chosen)
         if groups == 0 then
             ns.Print(("no groups are ticked for %s. /pm has the names and their groups."):format(chosen))
@@ -223,10 +221,10 @@ local function Build()
         end
         Refresh()
         ns.RefreshPanel()
-    end)
+    end), 1, 2, x, 12, width)
     ns.Tip(win.fromGroups, "From groups", "Queues everything in your bags that is in the groups ticked for this name.")
-    win.clear = Bottom(2, "Clear", function()
-        if not chosen then return end
+    win.clear = ns.InRow(ns.Button(win, "Clear", function()
+        if not chosen or #ItemList() == 0 then return ns.Print("there is nothing to clear.") end
         if confirm ~= chosen then
             local asked = chosen
             confirm = asked
@@ -242,8 +240,9 @@ local function Build()
         end
         Refresh()
         ns.RefreshPanel()
-    end)
-    win.post = Bottom(3, "Post", function() ns.PostQueue() end)
+    end), 2, 2, x, 12, width)
+    win.post = ns.InRow(ns.Button(win, "Post", function() ns.PostQueue() end), 1, 1, x, 40, width)
+    win.post.Main()
     ns.Tip(win.post, "Post", "At a mailbox with Send Mail open: fills the mail from the queue. You press Send for each mail.")
 end
 
@@ -269,7 +268,7 @@ local function NameList(found)
     return list
 end
 
-local function ItemList()
+function ItemList()
     local q = chosen and ns.QueueFor(chosen)
     local list = {}
     for id, saved in pairs(q and q.items or {}) do
@@ -287,19 +286,18 @@ function Refresh()
     if not (win and win:IsShown()) then return end
     local found = ns.BagItems()
     local names = NameList(found)
-    leftOffset = math.max(0, math.min(leftOffset, #names - LEFT_ROWS))
-    for i, r in ipairs(left) do
-        local row = names[i + leftOffset]
-        r.row = row
-        r:SetShown(row ~= nil)
+    leftOffset = ns.LayRows(left, names, leftOffset, LEFT_ROOM, 6)
+    for _, r in ipairs(left) do
+        local row = r.row
         r.icon:Hide()
         if row then
+            r.ShowHead(row.header ~= nil)
             r.text:SetText(row.header or ns.Short(row.name))
             r.ShowHover(not row.header)
             r.ShowChosen(row.name ~= nil and ns.Same(row.name, chosen))
             -- green: stacks in the bags; 0 when something is queued but not here
             r.count:SetText(row.queued and row.stacks or "")
-            if row.stacks > 0 then r.count:SetTextColor(0.4, 0.9, 0.4) else r.count:SetTextColor(0.6, 0.6, 0.6) end
+            if row.stacks > 0 then r.count:SetTextColor(0.4, 0.9, 0.4) else r.count:SetTextColor(ns.GREY, ns.GREY, ns.GREY) end
             local color = row.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[row.class]
             if row.header then
                 r.text:SetTextColor(1, 0.82, 0)
@@ -322,16 +320,16 @@ function Refresh()
             local icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(row.item)
             r.icon:SetShown(icon ~= nil)
             if icon then r.icon:SetTexture(icon) end
-            r.text:SetPoint("LEFT", icon and 24 or 6, 0)
+            r.text:SetPoint("LEFT", 24, 0)
             r.text:SetText(row.text)
             local have = found[row.item]
-            local v = have and 1 or 0.55
+            local v = have and 1 or ns.GREY
             r.text:SetTextColor(v, v, v)
             -- gold: only this many are sent
             local want = ns.QueueCount(ns.QueueFor(chosen), row.item)
             if want then
                 r.count:SetText(want)
-                if have then r.count:SetTextColor(1, 0.82, 0) else r.count:SetTextColor(0.6, 0.6, 0.6) end
+                if have then r.count:SetTextColor(1, 0.82, 0) else r.count:SetTextColor(ns.GREY, ns.GREY, ns.GREY) end
             else
                 r.count:SetText(have and have.total or "")
                 r.count:SetTextColor(1, 1, 1)
@@ -355,12 +353,13 @@ function Refresh()
         win.help:ClearAllPoints()
         win.help:SetPoint("TOPLEFT", 10, -12 - #items * ROW)
         win.help:SetText(not chosen and "Choose a name on the left."
-            or ("%s on an item in your bags queues all of it, %s its whole category. You can drag items here too. At a mailbox, Post queue fills the mail, and items leave the queue when they are sent.")
+            or ("%s on an item in your bags queues all of it, %s its whole category. You can drag items here too. At a mailbox, Post fills the mail, and items leave the queue when they are sent.")
                 :format(ns.ClickFor("item").label, ns.ClickFor("kind").label))
     end
     win.title:SetText(ns.HeldItem() and "Put the item back in your bags" or chosen and "Queue for " .. chosen or "Postmann queue")
-    win.fromGroups:SetShown(chosen ~= nil)
-    win.clear:SetShown(#items > 0)
+    win.post.SetOn(ns.QueueTotal(found) > 0)
+    win.fromGroups.SetOn(chosen ~= nil)
+    win.clear.SetOn(#items > 0)
     win.clear.text:SetText(confirm ~= nil and confirm == chosen and "Really?" or "Clear")
 end
 ns.RefreshQueue = function() Refresh() end

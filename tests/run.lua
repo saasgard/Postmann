@@ -277,7 +277,7 @@ local function fresh(db)
     HandleModifiedItemClick = function() end
     PostmannDB = db
     ns = {}
-    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Subject", "Panel", "Inbox", "Expiry", "GroupsUI", "SettingsUI", "QueueUI", "InboxItemsUI" }) do
+    for _, f in ipairs({ "Core", "Rules", "Lists", "Groups", "Queue", "Attach", "Subject", "Tooltip", "Panel", "Inbox", "Expiry", "GroupsUI", "SettingsUI", "QueueUI", "InboxItemsUI", "MailboxUI" }) do
         assert(loadfile(DIR .. "/" .. f .. ".lua"))("Postmann", ns)
     end
     fire("ADDON_LOADED", "Postmann")
@@ -997,9 +997,11 @@ end)
 test("undo a delete from the window", function()
     ns.ToggleGroups()
     local w = ns.groupsWindow
-    eq(w.undo:IsShown(), false)
+    eq(w.undo:IsShown(), true) eq(w.undo.off, true)
+    w.undo._s.OnClick()
+    eq(said("there is nothing to undo"), true)
     w.new._s.OnClick()
-    eq(w.undo:IsShown(), true)
+    eq(w.undo.off, false)
     w.delete._s.OnClick() w.delete._s.OnClick()
     eq(#ns.db.groups, 0)
     w.undo._s.OnClick()
@@ -2647,6 +2649,221 @@ test("expiry: /pm mailtest warns about mail with plenty of time left", function(
     fresh({})
     SlashCmdList.POSTMANN("mailtest")
     eq(said("no mail with items or gold is noted yet"), true)
+end)
+
+-- The title of the tooltip that f opens, and its lines
+local function tip(f)
+    local lines, title = {}, nil
+    GameTooltip.SetText = function(_, s) title, lines = s, {} end
+    GameTooltip.AddLine = function(_, s) lines[#lines + 1] = s end
+    GameTooltip.AddDoubleLine = function(_, a, b) lines[#lines + 1] = a .. "=" .. b end
+    GameTooltip.SetHyperlink = function(_, s) title, lines = s, {} end
+    GameTooltip.IsOwned = function() return true end
+    GameTooltip:Show()
+    local ok, e = pcall(f)
+    for _, k in ipairs({ "SetText", "AddLine", "AddDoubleLine", "SetHyperlink", "IsOwned" }) do GameTooltip[k] = nil end
+    if not ok then error(e, 0) end
+    return title, table.concat(lines, "|")
+end
+test("tooltips: who a character is, then the controls", function()
+    fresh({ chars = { ["Bear Minimum"] = { class = "MAGE" } } })
+    open()
+    local row = ns.rowFrames[2]
+    local title, text = tip(function() row._s.OnEnter(row) end)
+    eq(title, "Bear Minimum")
+    eq(text, "Mage, one of your characters.|Click=send to this character|Right-click=take it off the list")
+    GUILDCLASS = "PRIEST"
+    ns.rosterEvents._s.OnEvent()
+    eq(ns.WhoIs("Guild Mate"), "Priest, in your guild.")
+    GUILDCLASS = nil
+    eq(ns.WhoIs("Un Known"), nil)
+end)
+test("tooltips: many controls wait for Shift", function()
+    local g = ns.NewGroup("Cloth")
+    ns.AddToGroup(g, 7)
+    ns.ToggleGroups()
+    ns.groupRows[1]._s.OnClick(ns.groupRows[1], "LeftButton")
+    local row = ns.itemRows[1]
+    local _, text = tip(function() row._s.OnEnter(row) end)
+    eq(text, "Hold Shift for controls")
+    SHIFT = true
+    _, text = tip(function() ns.shiftEvents._s.OnEvent(nil, "MODIFIER_STATE_CHANGED", "LSHIFT") end)
+    eq(text:find("Drag=move it to another group|Ctrl or Shift and drag=copy it", 1, true), 1)
+    -- once the mouse has left, Shift does nothing
+    row._s.OnLeave(row)
+    local title = tip(function() ns.shiftEvents._s.OnEvent(nil, "MODIFIER_STATE_CHANGED", "LSHIFT") end)
+    eq(title, nil)
+end)
+test("tooltips: the row under the mouse after scrolling", function()
+    for i = 1, 20 do ns.ToggleFavorite("Name " .. string.char(64 + i)) end
+    open()
+    local row = ns.rowFrames[3]
+    local was = row.row.name
+    row.mouse = true
+    local title = tip(function() ns.panel._s.OnMouseWheel(nil, -1) end)
+    eq(title, row.row.name)
+    eq(title ~= was, true, "it moved")
+end)
+test("lists: space above a heading, and the end can be reached", function()
+    local rows, at = {}, {}
+    for i = 1, 6 do
+        rows[i] = CreateFrame("Frame")
+        rows[i].SetPoint = function(_, p, _, y) if p == "TOPLEFT" then at[i] = y end end
+    end
+    local list = { { header = "A" }, { name = "1" }, { name = "2" }, { header = "B" }, { name = "3" } }
+    local offset, used = ns.LayRows(rows, list, 0, 106, 6)
+    eq(offset, 0) eq(used, 106)
+    eq(at[1], -6) eq(at[3], -46) eq(at[4], -72, "6 more") eq(at[5], -92)
+    eq(rows[6]:IsShown(), false)
+    -- too low for all of it: scrolling stops where the last one is seen
+    offset = ns.LayRows(rows, list, 99, 100, 6)
+    eq(offset, 1) eq(rows[4].row.name, "3")
+    ns.LayRows(rows, list, 0, 100, 6)
+    eq(rows[5]:IsShown(), false, "no room")
+    eq(ns.LayRows(rows, {}, 3, 100, 6), 0)
+end)
+test("buttons: off when there is nothing to do, and the open page is marked", function()
+    stacks(2, 7)
+    local g = ns.NewGroup("Cloth")
+    ns.AddToGroup(g, 7)
+    open() write("Perry Porter")
+    ns.RefreshPanel()
+    local p = ns.panel
+    eq(p.fill.off, true) eq(p.post.off, true) eq(p.add.off, false)
+    ns.Tick("Perry Porter", g.id)
+    ns.QueueAdd("Perry Porter", 7)
+    ns.ToggleFavorite("Perry Porter")
+    ns.RefreshPanel()
+    eq(p.fill.off, false) eq(p.post.off, false) eq(p.add.off, true)
+    p.groups._s.OnClick()
+    eq(p.groups.picked, true) eq(p.add.off, false, "Edit groups")
+    ns.ToggleSettings()
+    local tabs = ns.settingsWindow.tabs
+    eq(tabs.names.picked, true) eq(tabs.never.picked, false)
+    tabs.never._s.OnClick()
+    eq(tabs.names.picked, false) eq(tabs.never.picked, true)
+end)
+test("buttons: Clear, From groups and Export stay, but grey", function()
+    stacks(1, 7)
+    ns.ToggleFavorite("Perry Porter")
+    ns.ToggleQueue()
+    local w = ns.queueWindow
+    eq(w.fromGroups.off, true) eq(w.clear.off, true) eq(w.clear:IsShown(), true)
+    ns.queueNames[2]._s.OnClick(ns.queueNames[2], "LeftButton")
+    eq(w.fromGroups.off, false)
+    w.clear._s.OnClick()
+    eq(said("there is nothing to clear"), true) eq(w.clear.text:GetText(), "Clear")
+    click(0, 1)
+    eq(w.clear.off, false)
+    ns.ToggleGroups()
+    local g = ns.groupsWindow
+    eq(g.export:IsShown(), true) eq(g.export.off, true)
+    g.new._s.OnClick()
+    eq(g.export.off, false)
+end)
+test("mailboxes: what each character has", function()
+    inbox = {
+        { from = "Perry Porter", subject = "cloth", money = 12300, days = 20, items = { { 7, 20 }, { 7, 5 }, 8 } },
+        { from = "Someone", subject = "cod", cod = 100, days = 2, items = { { 9, 1 } } },
+        { from = "Someone", subject = "gone soon", days = 0.5 },
+    }
+    LATER = 4
+    openInbox()
+    ns.inboxGold._s.OnEvent(ns.inboxGold, "MAIL_INBOX_UPDATE") advance(1)
+    InboxFrame:Hide()
+    local db = PostmannDB
+    -- on another character, away from a mailbox
+    fresh(db)
+    ns.db.chars["Bear Minimum"] = { class = "MAGE" }
+    ME, ME2 = "Bear", "Minimum"
+    ns.Login()
+    SlashCmdList.POSTMANN("mail")
+    local names, rows, w = ns.mailboxNames, ns.mailboxRows, ns.mailboxWindow
+    eq(w:IsShown(), true)
+    eq(names[1].text:GetText(), "Bear Minimum") eq(names[1].count:GetText(), "-")
+    eq(w.help:GetText(), "Open the mailbox on Bear Minimum once, and its mail shows up here.")
+    eq(names[2].count:GetText(), 3)
+    names[2]._s.OnClick()
+    eq(w.help:IsShown(), false)
+    local t = {}
+    for _, r in ipairs(rows) do
+        if r:IsShown() then t[#t + 1] = r.text:GetText() .. ":" .. tostring(r.count:GetText()) end
+    end
+    eq(table.concat(t, "|"), "cloth:20d|1g 23s:|Linen:20|Linen:5|Hide:1|cod:2d|COD: costs 1s:|Item 9:1|gone soon:12h")
+    eq(w.status:GetText(), "3 mails, 1g 23s. Seen just now. 4 more didn't fit in the inbox.")
+    local title, text = tip(function() rows[1]._s.OnEnter(rows[1]) end)
+    eq(title, "cloth") eq(text, "From Perry Porter.|Runs out in 20 days.")
+    -- every mailbox at once
+    w.search:SetText("lin")
+    eq(rows[1].text:GetText(), "Brave Miller")
+    eq(rows[2].text:GetText(), "Linen") eq(rows[2].count:GetText(), 25)
+    eq(rows[3]:IsShown(), false)
+    w.search:SetText("zzz")
+    eq(w.help:GetText(), "No mailbox has an item with that name.")
+    -- mail that has run out is not shown
+    eq(#ns.MailboxRows("Brave Miller", clock + 86400), 8)
+    eq(#ns.MailboxRows("Brave Miller", clock + 40 * 86400), 0)
+    SlashCmdList.POSTMANN("mail")
+    eq(w:IsShown(), false)
+end)
+test("tooltips: lines under an item stay when the game builds it again", function()
+    local build
+    Enum = { TooltipDataType = { Item = 0 } }
+    TooltipDataProcessor = { AddTooltipPostCall = function(_, f) build = f end }
+    local ok, e = pcall(function()
+        ns.db.mail["Brave Miller"] = { at = 0, mails = { { from = "Perry Porter", subject = "s", items = { { id = 7, count = 1 } } } } }
+        ns.ToggleMailboxes()
+        local row = ns.mailboxRows[2]
+        local lines = 0
+        GameTooltip.IsOwned = function(_, f) return f == row end
+        GameTooltip.AddLine = function(_, s) if s == "From Perry Porter." then lines = lines + 1 end end
+        GameTooltip.SetHyperlink = function() lines = 0 build(GameTooltip) end
+        row._s.OnEnter(row)
+        eq(lines, 1, "once, not twice")
+        lines = 0
+        build(GameTooltip)
+        eq(lines, 1, "built again")
+        build(obj())
+        eq(lines, 1, "another tooltip")
+        row._s.OnLeave(row)
+        build(GameTooltip)
+        eq(lines, 1, "after the mouse has left")
+    end)
+    Enum, TooltipDataProcessor = nil, nil
+    GameTooltip.IsOwned, GameTooltip.AddLine, GameTooltip.SetHyperlink = nil, nil, nil
+    if not ok then error(e, 0) end
+end)
+test("mailboxes: a note from before the mails were saved, and a name taken off", function()
+    fresh({ chars = { ["Bear Minimum"] = {} }, mail = { ["Bear Minimum"] = { at = 0, ends = { 20 * 86400 } } } })
+    eq(ns.MailboxRows("Bear Minimum"), nil)
+    ns.ToggleMailboxes()
+    eq(ns.mailboxNames[2]:IsShown(), true)
+    ns.Remove("char", "Bear Minimum")
+    eq(ns.mailboxNames[2]:IsShown(), false)
+end)
+test("mailboxes: the tab beside the inbox", function()
+    openInbox()
+    eq(ns.mailboxesTab:IsShown(), true)
+    ns.mailboxesTab._s.OnClick()
+    eq(ns.mailboxWindow:IsShown(), true)
+    ns.mailItemsTab._s.OnClick()
+    eq(ns.mailboxesTab:IsShown(), false, "the list is there")
+    InboxFrame:Hide()
+    eq(ns.mailboxesTab:IsShown(), false)
+    eq(ns.mailboxWindow:IsShown(), true, "stays open")
+end)
+test("buttons: a row ends where the list above it ends", function()
+    for n = 1, 3 do
+        local left, width
+        for i = 1, n do
+            local b = CreateFrame("Button")
+            b.SetWidth = function(_, w) width = w end
+            b.SetPoint = function(_, _, x) left = x end
+            ns.InRow(b, i, n, 14, 12, 252)
+            if i == 1 then eq(left, 14) end
+        end
+        eq(math.abs(left + width - 266) < 0.001, true)
+    end
 end)
 
 io.write(passed .. " passed, " .. failed .. " failed\n")

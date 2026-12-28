@@ -9,9 +9,13 @@ local ADDON, ns = ...
 
 local WIDTH, HEIGHT, ROW, ROWS = 224, 424, 20, 13
 local LEFT, RIGHT = 12, 10            -- from the panel's sides to the content
-local HEAD, FOOT = 30, 113
+local HEAD, FOOT = 30, 117
+local ROOM = HEIGHT - HEAD - FOOT - 12 -- for the rows
+local GAP, HEAD_GAP = 3, 6            -- between buttons, and above a heading in a list
 local TAB_W, TAB_H, TUCK = 45, 60, 8   -- folded: a side tab, partly behind the mail window
-local GOLD = { 1, 0.82, 0 }
+local GOLD, GREY = { 1, 0.82, 0 }, 0.6
+
+ns.MAIN_H = 26
 
 ns.SKINS = {
     { key = "game",   label = "Game style" },
@@ -91,17 +95,12 @@ local function Text(f, justify)
     return t
 end
 
-local function Tip(f, title, body)
-    f:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(title, 1, 1, 1)
-        GameTooltip:AddLine(body, nil, nil, nil, true)
-        GameTooltip:Show()
-    end)
-    f:SetScript("OnLeave", function() GameTooltip:Hide() end)
-end
+local Tip = ns.Tip
 
 -- alwaysGame: red in both looks, for a button on one of the game's own windows
+-- b.Main()        the button for what you do next: taller, bigger text, gold in the modern look
+-- b.SetOn(on)     off looks grey, for a button with nothing to do. A click still works and says why.
+-- b.SetPicked(on) the page or tab that is open: pressed down with white text, lighter in the modern look
 local function Button(parent, label, onClick, alwaysGame)
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(22)
@@ -127,7 +126,9 @@ local function Button(parent, label, onClick, alwaysGame)
     redHL:SetTexture("Interface\\Buttons\\UI-Panel-Button-Highlight")
     redHL:SetTexCoord(0, 0.625, 0, 0.6875)
     redHL:SetBlendMode("ADD")
+    local off, picked, main, game = false, false, false, true
     local function Art(state)
+        state = off and "Disabled" or picked and "Down" or state
         for _, t in ipairs(red) do
             -- setting a file resets nothing but the picture: the coordinates above stay
             t:SetTexture("Interface\\Buttons\\UI-Panel-Button-" .. state)
@@ -141,16 +142,42 @@ local function Button(parent, label, onClick, alwaysGame)
     b.text:SetPoint("LEFT", 4, 0)
     b.text:SetPoint("RIGHT", -4, 0)
     b.text:SetText(label)
-    Art("Up")
-    Skin(function(game)
-        game = game or alwaysGame or false
-        b.red = game
+    local function Draw()
+        Art("Up")
         flat:SetShown(not game)
+        if main and not off then
+            flat:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.25)
+        else
+            flat:SetColorTexture(1, 1, 1, off and 0.03 or picked and 0.22 or 0.08)
+        end
         edge(not game)
         flatHL:SetShown(not game)
         for _, t in ipairs(red) do t:SetShown(game) end
         redHL:SetShown(game)
-        b.text:SetFontObject(game and GameFontNormalSmall or GameFontHighlightSmall)
+        if main then
+            b.text:SetFontObject(game and GameFontNormal or GameFontHighlight)
+        else
+            b.text:SetFontObject(game and GameFontNormalSmall or GameFontHighlightSmall)
+        end
+        if off then
+            b.text:SetTextColor(GREY, GREY, GREY)
+        elseif game and not picked then
+            b.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        else
+            b.text:SetTextColor(1, 1, 1)
+        end
+    end
+    b.Main = function()
+        main = true
+        b:SetHeight(ns.MAIN_H)
+        Draw()
+    end
+    b.SetOn = function(on) off = not on b.off = off Draw() end
+    b.SetPicked = function(on) picked = on and true or false b.picked = picked Draw() end
+    Skin(function(v)
+        game = v or alwaysGame or false
+        b.red = game
+        Draw()
     end)
     return b
 end
@@ -186,7 +213,6 @@ local function CheckButton(parent, label, onClick)
         edge(not game)
         up:SetShown(game)
         hl:SetShown(game)
-        b.text:SetFontObject(game and GameFontNormalSmall or GameFontHighlightSmall)
     end)
     b.Check = function(on) b.check:SetShown(on and true or false) end
     return b
@@ -202,7 +228,7 @@ local function SetStar(b, on)
     if has then b.icon:SetAtlas(atlas) end
     b.icon:SetShown(has)
     b.text:SetShown(not has)
-    if on then b.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3]) else b.text:SetTextColor(0.4, 0.4, 0.4) end
+    if on then b.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3]) else b.text:SetTextColor(GREY, GREY, GREY) end
 end
 
 local function Bar(f, layer, r, g, b, a)
@@ -218,6 +244,63 @@ local function Bar(f, layer, r, g, b, a)
     end
     Skin(function(v) game = v Draw() end)
     return function(v) shown = v Draw() end
+end
+
+-- The back of a heading: a dark band with a bronze line under it
+local function HeadBand(f)
+    local band = Fill(f, 1, 1, 1, 1)
+    local line = f:CreateTexture(nil, "BORDER")
+    line:SetPoint("BOTTOMLEFT")
+    line:SetPoint("BOTTOMRIGHT")
+    line:SetHeight(1)
+    Skin(function(game)
+        if game then
+            band:SetColorTexture(0.12, 0.07, 0.03, 0.85)
+            line:SetColorTexture(0.43, 0.33, 0.2, 1)
+        else
+            band:SetColorTexture(1, 1, 1, 0.05)
+            line:SetColorTexture(1, 1, 1, 0.2)
+        end
+    end)
+    return function(show)
+        band:SetShown(show)
+        line:SetShown(show)
+    end
+end
+
+-- Puts a list in its rows, with a little space above each heading. room is the height there is, top where the
+-- first row stands. Returns the offset, kept inside the list, and the height that was used.
+function ns.LayRows(rows, list, offset, room, top)
+    local used, first = 0, #list + 1
+    for i = #list, 1, -1 do
+        used = used + ROW + (list[i + 1] and list[i + 1].header and HEAD_GAP or 0)
+        if used > room or #list - i + 1 > #rows then break end
+        first = i
+    end
+    offset = math.max(0, math.min(offset, first - 1))
+    local y, full = 0, false
+    for i, r in ipairs(rows) do
+        local row = list[i + offset]
+        if row and row.header and i > 1 then y = y + HEAD_GAP end
+        if full or y + ROW > room then row, full = nil, true end
+        r.row = row
+        if row then
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 4, -top - y)
+            r:SetPoint("TOPRIGHT", -4, -top - y)
+            y = y + ROW
+        end
+        r:SetShown(row ~= nil)
+    end
+    return offset, y
+end
+
+-- Button i of n in a row that is width wide: they are equally wide and fill the row from edge to edge
+function ns.InRow(b, i, n, x, y, width)
+    local w = (width - (n - 1) * GAP) / n
+    b:SetWidth(w)
+    b:SetPoint("BOTTOMLEFT", x + (i - 1) * (w + GAP), y)
+    return b
 end
 
 -- The plus and minus in front of a group with subgroups
@@ -356,15 +439,14 @@ function ns.MakeWindow(name, text, width, height)
 end
 
 -- for Inbox.lua, GroupsUI.lua and SettingsUI.lua
-ns.Skin, ns.Text, ns.Tip, ns.Button, ns.Bar = Skin, Text, Tip, Button, Bar
-ns.FillColor, ns.Border, ns.CheckButton, ns.TickBox = Fill, Border, CheckButton, TickBox
+ns.Skin, ns.Text, ns.Button, ns.Bar, ns.GREY = Skin, Text, Button, Bar, GREY
+ns.FillColor, ns.Border, ns.CheckButton, ns.TickBox, ns.HeadBand = Fill, Border, CheckButton, TickBox, HeadBand
 ns.HasAtlas, ns.TAB_W, ns.TAB_H, ns.TUCK = HasAtlas, TAB_W, TAB_H, TUCK
 
-local function MakeRow(parent, i)
+local function MakeRow(parent)
     local r = CreateFrame("Button", nil, parent)
     r:SetHeight(ROW)
-    r:SetPoint("TOPLEFT", 4, -6 - (i - 1) * ROW)
-    r:SetPoint("TOPRIGHT", -4, -6 - (i - 1) * ROW)
+    r.ShowHead = HeadBand(r)
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     r.ShowHover = Bar(r, "HIGHLIGHT", 1, 1, 1, 0.1)
     r.ShowChosen = Bar(r, "BACKGROUND", 1, 0.82, 0, 0.18)
@@ -396,30 +478,20 @@ local function MakeRow(parent, i)
             ns.RefreshSettings()
         elseif button == "RightButton" then
             ns.Remove(row.kind, row.name)
-            GameTooltip:Hide()
+            ns.HideTip()
         elseif row.name then
             ns.SetRecipient(row.name)
         end
         ns.RefreshPanel()
     end)
-    r:SetScript("OnEnter", function(self)
+    ns.TipOn(r, function() return r.row and not r.row.header end, function()
         local row = r.row
-        if not row or row.header then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(row.name or row.text, 1, 1, 1)
-        local waiting = row.name and ns.NameStacks(row.name, ns.BagItems()) or 0
-        if waiting > 0 then
-            GameTooltip:AddLine(("%d %s in your bags for this name."):format(waiting, waiting == 1 and "stack" or "stacks"), 0.4, 0.9, 0.4, true)
+        if row.name then
+            return ns.NameTip(row.name, { { "Click", "send to this character" }, { "Right-click", "take it off the list" } })
         end
-        for _, line in ipairs(row.name and ns.MailSoonLines(row.name) or {}) do
-            GameTooltip:AddLine(line, 1, 0.35, 0.3, true)
-        end
-        GameTooltip:AddLine(row.name and "Click to send to this character. Right-click to take the name off the list."
-            or (row.subs and "Click to turn this group and its subgroups on or off." or "Click to turn this group on or off."), nil, nil, nil, true)
-        GameTooltip:Show()
+        ns.TipTitle(row.text)
+        ns.TipControls({ { "Click", row.subs and "turn it and its subgroups on or off" or "turn it on or off" } })
     end)
-    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    Skin(function(game) r.text:SetFontObject(game and GameFontHighlight or GameFontHighlightSmall) end)
     return r
 end
 
@@ -543,11 +615,11 @@ ns.CornerButton, ns.BuildBack, ns.BuildInset = CornerButton, BuildBack, BuildIns
 local function BuildList(inset)
     local f = CreateFrame("Frame", nil, inset)
     f:SetAllPoints()
-    for i = 1, ROWS do rowFrames[i] = MakeRow(f, i) end
+    for i = 1, ROWS do rowFrames[i] = MakeRow(f) end
     panel.empty = Text(f)
     panel.empty:SetWidth(WIDTH - LEFT - RIGHT - 20)
     panel.empty:SetWordWrap(true)
-    panel.empty:SetTextColor(0.6, 0.6, 0.6)
+    panel.empty:SetTextColor(GREY, GREY, GREY)
     return f
 end
 
@@ -577,6 +649,7 @@ local function Build()
     panel:SetScript("OnMouseWheel", function(_, delta)
         offset = offset - delta * 2
         ns.RefreshPanel()
+        ns.RetipRows(rowFrames)
     end)
     BuildBack(panel)
 
@@ -599,7 +672,7 @@ local function Build()
     end
     local function Fold()
         ns.db.collapsed = not ns.db.collapsed or nil
-        GameTooltip:Hide()
+        ns.HideTip()
         ns.PlacePanel()
         ns.RefreshPanel()
     end
@@ -632,7 +705,7 @@ local function Build()
         icon:SetPoint("CENTER", art and 0.75 or TUCK / 2, 0)
     end)
     tab:SetScript("OnClick", Fold)
-    Tip(tab, "Postmann", "Click to open the list.")
+    Tip(tab, "Postmann", "The list of names to mail to.", { { "Click", "open the list" } })
     panel.fold:SetFrameLevel(panel:GetFrameLevel() + 40)
 
     local body = CreateFrame("Frame", nil, panel)
@@ -648,61 +721,50 @@ local function Build()
         ns.RefreshPanel()
         ns.RefreshSettings()
     end)
-    panel.keep:SetPoint("BOTTOMLEFT", LEFT, 85)
-    panel.keep:SetPoint("BOTTOMRIGHT", -RIGHT, 85)
+    panel.keep:SetPoint("BOTTOMLEFT", LEFT - 2, 90)
+    panel.keep:SetPoint("BOTTOMRIGHT", -RIGHT + 2, 90)
     Tip(panel.keep, "Keep the recipient", "The name stays after you send, and comes back the next time you open Send Mail.")
 
-    local half = (WIDTH - LEFT - RIGHT) / 2
-    panel.add = Button(body, "Add favorite", function()
+    -- as wide as the list above them
+    local x, width = LEFT - 2, WIDTH - LEFT - RIGHT + 4
+    panel.fill = ns.InRow(Button(body, "Fill mail", function() ns.Fill() end), 1, 1, x, 60, width)
+    panel.fill.Main()
+    Tip(panel.fill, "Fill mail", function()
+        return panel.fill.off and "Nothing in your bags is in the groups ticked for the name in the To field. Groups is where you tick them."
+            or "Adds everything in your bags that is in the groups ticked for the name in the To field."
+    end)
+
+    panel.post = ns.InRow(Button(body, "Post queue", function() ns.PostQueue() end), 1, 2, x, 35, width)
+    Tip(panel.post, "Post queue", "Fills the mail from your queue, for the name in the To field or the next name that has something. You press Send for each mail, and then the next one is filled.")
+
+    panel.add = ns.InRow(Button(body, "Add favorite", function()
         if page == "groups" then return ns.ToggleGroups() end
         local name = ns.Recipient()
         if not name then return ns.Print("write a name in the To field first.") end
         if not ns.IsFavorite(name) then ns.ToggleFavorite(name) end
         offset, page = 0, "list"
         ns.RefreshPanel()
+    end), 2, 2, x, 35, width)
+    Tip(panel.add, function() return page == "groups" and "Edit groups" or "Add favorite" end, function()
+        return page == "groups" and "Make, name and change your groups, and import or export them."
+            or "Adds the name in the To field to your favorites."
     end)
-    panel.add:SetWidth(half - 1)
-    panel.add:SetPoint("BOTTOMLEFT", LEFT, 10)
-    panel.add:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(page == "groups" and "Edit groups" or "Add favorite", 1, 1, 1)
-        GameTooltip:AddLine(page == "groups" and "Make, name and change your groups, and import or export them."
-            or "Adds the name in the To field to your favorites.", nil, nil, nil, true)
-        GameTooltip:Show()
-    end)
-    panel.add:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    panel.options = Button(body, "Settings", function()
-        if page == "list" then return ns.ToggleSettings() end
-        page, offset = "list", 0
-        ns.RefreshPanel()
-    end)
-    panel.options:SetWidth(half - 1)
-    panel.options:SetPoint("BOTTOMRIGHT", -RIGHT, 10)
-
-    panel.fill = Button(body, "Fill mail", function() ns.Fill() end)
-    panel.fill:SetWidth(half - 1)
-    panel.fill:SetPoint("BOTTOMLEFT", LEFT, 35)
-    Tip(panel.fill, "Fill mail", "Adds everything in your bags that is in the groups ticked for the name in the To field.")
-
-    panel.groups = Button(body, "Groups", function()
+    panel.groups = ns.InRow(Button(body, "Groups", function()
         page = page == "groups" and "list" or "groups"
         offset = 0
         ns.RefreshPanel()
-    end)
-    panel.groups:SetWidth(half - 1)
-    panel.groups:SetPoint("BOTTOMRIGHT", -RIGHT, 35)
+    end), 1, 3, x, 10, width)
     Tip(panel.groups, "Groups", "Choose which of your groups go to the name in the To field.")
 
-    panel.post = Button(body, "Post queue", function() ns.PostQueue() end)
-    panel.post:SetWidth(half - 1)
-    panel.post:SetPoint("BOTTOMLEFT", LEFT, 60)
-    Tip(panel.post, "Post queue", "Fills the mail from your queue, for the name in the To field or the next name that has something. You press Send for each mail, and then the next one is filled.")
-
-    panel.queue = Button(body, "Queue", function() ns.ToggleQueue() end)
-    panel.queue:SetWidth(half - 1)
-    panel.queue:SetPoint("BOTTOMRIGHT", -RIGHT, 60)
+    panel.queue = ns.InRow(Button(body, "Queue", function() ns.ToggleQueue() end), 2, 3, x, 10, width)
     Tip(panel.queue, "Queue", "Things you have put together to mail later. /pm queue opens it anywhere.")
+
+    panel.options = ns.InRow(Button(body, "Settings", function()
+        if page == "list" then return ns.ToggleSettings() end
+        page, offset = "list", 0
+        ns.RefreshPanel()
+    end), 3, 3, x, 10, width)
     ns.PlacePanel()
 end
 
@@ -725,7 +787,7 @@ local function PageRows(to, found)
 end
 
 -- Red time left after a name with mail that runs out soon
-local function SoonMark(name)
+function ns.SoonMark(name)
     local n, first = ns.MailSoon(name)
     if not n then return "" end
     return "  |cffff5a4d" .. ns.ShortLeft(first - (time and time() or GetTime())) .. "|r"
@@ -735,14 +797,14 @@ local function RefreshList()
     local to = ns.Recipient()
     local found = ns.BagItems()
     local rows, help = PageRows(to, found)
-    offset = math.max(0, math.min(offset, #rows - ROWS))
-    for i, f in ipairs(rowFrames) do
-        local row = rows[i + offset]
-        f.row = row
-        f:SetShown(row ~= nil)
+    local used
+    offset, used = ns.LayRows(rowFrames, rows, offset, ROOM, 6)
+    for _, f in ipairs(rowFrames) do
+        local row = f.row
         if row then
+            f.ShowHead(row.header ~= nil)
             local isName = row.name ~= nil
-            f.text:SetText(row.header or (row.name and ns.Short(row.name) .. SoonMark(row.name)) or row.text)
+            f.text:SetText(row.header or (row.name and ns.Short(row.name) .. ns.SoonMark(row.name)) or row.text)
             f.DrawGroup(row)
             -- green: stacks in the bags for this group, or waiting for this name
             local n = row.count or (isName and ns.NameStacks(row.name, found)) or 0
@@ -765,11 +827,11 @@ local function RefreshList()
         end
     end
     -- the help stands under the rows, when there is room for it
-    local room = #rows <= ROWS - 5
+    local room = used <= ROOM - 5 * ROW
     panel.empty:SetShown(help ~= nil and room)
     if help and room then
         panel.empty:ClearAllPoints()
-        panel.empty:SetPoint("TOPLEFT", 10, -12 - #rows * ROW)
+        panel.empty:SetPoint("TOPLEFT", 10, -12 - used)
         panel.empty:SetText(help)
     end
 end
@@ -792,7 +854,13 @@ function ns.RefreshPanel()
     panel.options.text:SetText(page == "list" and "Settings" or "Back")
     panel.add.text:SetText(page == "groups" and "Edit groups" or "Add favorite")
     local queued = ns.QueueTotal(ns.BagItems())
-    panel.post.text:SetText(queued > 0 and ("Post queue (%d)"):format(queued) or "Post queue")
+    -- a number over 99 would touch the sides of the button
+    panel.post.text:SetText(queued > 0 and (queued > 99 and "Post (%d)" or "Post queue (%d)"):format(queued) or "Post queue")
+    panel.post.SetOn(queued > 0)
+    panel.fill.SetOn(ns.NameStacks(ns.Recipient(), ns.BagItems()) > 0)
+    local to = ns.Recipient()
+    panel.add.SetOn(page == "groups" or (to ~= nil and not ns.IsFavorite(to)))
+    panel.groups.SetPicked(page == "groups")
     panel.keep.Check(ns.db.keep)
     RefreshList()
 end

@@ -742,7 +742,7 @@ local function OpenMenu()
         r.count:SetTextColor(v, v, v)
     end
     menu:SetHeight(rows * MENU_H + 2 * MENU_PAD + (rows > #ns.CATEGORIES and MENU_GAP or 0))
-    GameTooltip:Hide()
+    ns.HideTip()
     menu:Show()
 end
 
@@ -782,7 +782,8 @@ local function BuildBoxes()
         b:SetFrameStrata("HIGH")
         b:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 0, 2)
         b:Hide()
-        ns.Tip(b, "Tick this mail", "Open or return the ticked mail from the arrow beside Open All. Shift-click ticks the whole page.")
+        ns.Tip(b, "Tick this mail", "Open or return the ticked mail from the arrow beside Open All.",
+            { { "Click", "tick it" }, { "Shift-click", "tick the whole page" } })
         boxes[i] = b
     end
 end
@@ -808,7 +809,9 @@ local function Build()
     icon:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
     arrow.icon = icon
     ns.Tip(arrow, "Open some of the mail",
-        "Choose what to open, or open or return the ticked mail. While mail is being opened or returned, click here to stop.")
+        function()
+            return job and "Mail is being opened or returned. Click to stop." or "Choose what to open, or open or return the ticked mail."
+        end)
     ns.DrawInbox = function()
         icon:SetShown(not job)
         arrow.text:SetText(job and "x" or "")
